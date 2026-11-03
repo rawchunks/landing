@@ -1,11 +1,5 @@
 /**
  * SCHEMA DEFINITIONS
- * STRICT RULES:
- * - Single-word files (schema.ts)
- * - Single-word types (Song, Track, Stem, Region, Prompt, User, Project, Job, etc.)
- * - Single-word databases (songs, users, generations, stems, edits, presets, projects, tags)
- * - Zero versioning (no v1, v2)
- * - Zero name prefixes
  */
 
 export interface Stem {
