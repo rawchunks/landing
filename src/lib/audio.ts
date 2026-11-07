@@ -302,4 +302,187 @@ class Player {
     this.inflight.set(key, promise);
     return promise;
   }
+
+  private computeDsp() {
+    const m = this.mixerState;
+    if (this.section !== 'studio') {
+      return {
+        trimGain: 1,
+        hpFreq: 45,
+        lpFreq: 720,
+        lpQ: 0.75,
+        bassDb: 0,
+        midDb: 0,
+        highDb: 0,
+        pan: 0,
+        drive: 0,
+        delayMix: 0,
+        delayTime: m.delayTime,
+      };
+    }
+
+    let hpFreq = 22;
+    let lpFreq = m.fltOn ? m.filterHz : 20000;
+    let lpQ = m.fltOn ? m.filterQ : 0.7;
+    let bassDb = m.eqOn ? m.bassDb : 0;
+    let midDb = m.eqOn ? m.midDb : 0;
+    let highDb = m.eqOn ? m.highDb : 0;
+    let pan = m.pan;
+    let drive = m.drvOn ? m.drive : 0;
+    let delayMix = m.dlyOn ? m.delayMix : 0;
+    const trimGain = Math.pow(10, Math.max(-12, Math.min(6, m.trimDb)) / 20);
+
+    if (this.stage === 'vibe' && m.hum) {
+      hpFreq = 260;
+      lpFreq = Math.min(lpFreq, 1850);
+      lpQ = Math.max(lpQ, 1.5);
+    } else if (this.stage === 'generate' && this.mode === 'fast') {
+      lpFreq = Math.min(lpFreq, 9600);
+    }
+
+    return {
+      trimGain,
+      hpFreq,
+      lpFreq: Math.max(120, Math.min(20000, lpFreq)),
+      lpQ: Math.max(0.5, Math.min(10, lpQ)),
+      bassDb: Math.max(-12, Math.min(12, bassDb)),
+      midDb: Math.max(-12, Math.min(12, midDb)),
+      highDb: Math.max(-12, Math.min(12, highDb)),
+      pan: Math.max(-1, Math.min(1, pan)),
+      drive: Math.max(0, Math.min(1, drive)),
+      delayMix: Math.max(0, Math.min(0.65, delayMix)),
+      delayTime: Math.max(0.1, Math.min(0.5, m.delayTime)),
+    };
+  }
+
+  private loopBounds(duration: number): { loopStart: number; loopEnd: number } {
+    if (!this.loopState || duration <= 0) return { loopStart: 0, loopEnd: duration };
+    const start = Math.max(0, Math.min(duration - 0.6, this.loopState.start * duration));
+    const end = Math.max(start + 0.6, Math.min(duration, this.loopState.end * duration));
+    return { loopStart: start, loopEnd: end };
+  }
+
+  private applyDeckDsp(deck: Deck, durationS: number) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dsp = this.computeDsp();
+    const tau = Math.max(0.025, durationS * 0.3);
+
+    deck.hp.frequency.cancelScheduledValues(now);
+    deck.hp.frequency.setTargetAtTime(dsp.hpFreq, now, tau);
+
+    deck.lp.frequency.cancelScheduledValues(now);
+    deck.lp.frequency.setTargetAtTime(dsp.lpFreq, now, tau);
+    deck.lp.Q.cancelScheduledValues(now);
+    deck.lp.Q.setTargetAtTime(dsp.lpQ, now, tau);
+
+    deck.lowShelf.gain.cancelScheduledValues(now);
+    deck.lowShelf.gain.setTargetAtTime(dsp.bassDb, now, tau);
+
+    deck.midPeak.gain.cancelScheduledValues(now);
+    deck.midPeak.gain.setTargetAtTime(dsp.midDb, now, tau);
+
+    deck.highShelf.gain.cancelScheduledValues(now);
+    deck.highShelf.gain.setTargetAtTime(dsp.highDb, now, tau);
+
+    deck.panner.pan.cancelScheduledValues(now);
+    deck.panner.pan.setTargetAtTime(dsp.pan, now, tau);
+
+    deck.shaper.curve = makeDriveCurve(dsp.drive);
+    deck.dryDrive.gain.cancelScheduledValues(now);
+    deck.dryDrive.gain.setTargetAtTime(1 - dsp.drive * 0.42, now, tau);
+    deck.wetDrive.gain.cancelScheduledValues(now);
+    deck.wetDrive.gain.setTargetAtTime(dsp.drive * 0.68, now, tau);
+
+    deck.delay.delayTime.cancelScheduledValues(now);
+    deck.delay.delayTime.setTargetAtTime(dsp.delayTime, now, tau);
+    deck.delayWet.gain.cancelScheduledValues(now);
+    deck.delayWet.gain.setTargetAtTime(dsp.delayMix, now, tau);
+
+    deck.trim.gain.cancelScheduledValues(now);
+    deck.trim.gain.setTargetAtTime(dsp.trimGain, now, tau);
+  }
+
+  private applyDeckStems(deck: Deck, durationS = FADE_PAUSE_S) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const apply = this.section === 'studio';
+    for (const key of STEM_KEYS) {
+      const g = deck.stemGains[key].gain;
+      const target = apply ? this.levelsState[key] : 1;
+      const cur = g.value;
+      g.cancelScheduledValues(now);
+      if (Math.abs(target - cur) < 0.005) {
+        g.setValueAtTime(target, now);
+      } else {
+        g.setValueCurveAtTime(target > cur ? curveSin(cur, target) : curveCos(cur, target), now, durationS);
+      }
+    }
+  }
+
+  private destroyDeck(deck: Deck | null) {
+    if (!deck) return;
+    if (deck.stopTimer !== null) {
+      window.clearTimeout(deck.stopTimer);
+      deck.stopTimer = null;
+    }
+    for (const src of deck.sources) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    const nodes: AudioNode[] = [
+      deck.outGain,
+      deck.hp,
+      deck.lowShelf,
+      deck.midPeak,
+      deck.highShelf,
+      deck.lp,
+      deck.shaper,
+      deck.dryDrive,
+      deck.wetDrive,
+      deck.postDrive,
+      deck.delay,
+      deck.delayFb,
+      deck.delayWet,
+      deck.trim,
+      deck.panner,
+    ];
+    for (const n of nodes) {
+      try {
+        n.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private fadeOutAndDispose(deck: Deck | null, fadeS: number) {
+    if (!deck || !this.ctx) {
+      this.destroyDeck(deck);
+      return;
+    }
+    if (this.fadeOutDeck && this.fadeOutDeck !== deck) {
+      this.destroyDeck(this.fadeOutDeck);
+    }
+    this.fadeOutDeck = deck;
+    const now = this.ctx.currentTime;
+    const g = deck.outGain.gain;
+    const startVol = Math.max(0, g.value);
+    g.cancelScheduledValues(now);
+    if (startVol > 0.001) {
+      g.setValueCurveAtTime(curveCos(startVol, 0), now, fadeS);
+    } else {
+      g.setValueAtTime(0, now);
+    }
+    deck.stopTimer = window.setTimeout(() => {
+      if (this.fadeOutDeck === deck) this.fadeOutDeck = null;
+      this.destroyDeck(deck);
+    }, Math.ceil(fadeS * 1000) + 40);
+  }
 }
