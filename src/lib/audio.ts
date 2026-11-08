@@ -485,4 +485,311 @@ class Player {
       this.destroyDeck(deck);
     }, Math.ceil(fadeS * 1000) + 40);
   }
+
+  private getCachedBuffers(trackId: string): { master?: AudioBuffer; stems?: Record<StemKey, AudioBuffer> } | null {
+    const stemReady = STEM_KEYS.every((k) => this.bufferCache.has(`${trackId}:${STEM_ENDPOINT[k]}`));
+    if (stemReady) {
+      return {
+        stems: {
+          voc: this.bufferCache.get(`${trackId}:vocals`)!,
+          drm: this.bufferCache.get(`${trackId}:drums`)!,
+          bas: this.bufferCache.get(`${trackId}:bass`)!,
+          syn: this.bufferCache.get(`${trackId}:other`)!,
+        },
+      };
+    }
+    const master = this.bufferCache.get(`${trackId}:master`);
+    if (master) return { master };
+    return null;
+  }
+
+  private createDeck(
+    trackId: string,
+    buffers: { master?: AudioBuffer; stems?: Record<StemKey, AudioBuffer> },
+    startOffset: number,
+  ): Deck | null {
+    const ctx = this.ctx;
+    const dest = this.sectionGain;
+    if (!ctx || !dest) return null;
+
+    const dsp = this.computeDsp();
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = dsp.hpFreq;
+
+    const lowShelf = ctx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    lowShelf.frequency.value = 160;
+    lowShelf.gain.value = dsp.bassDb;
+
+    const midPeak = ctx.createBiquadFilter();
+    midPeak.type = 'peaking';
+    midPeak.frequency.value = 1100;
+    midPeak.Q.value = 1.0;
+    midPeak.gain.value = dsp.midDb;
+
+    const highShelf = ctx.createBiquadFilter();
+    highShelf.type = 'highshelf';
+    highShelf.frequency.value = 4500;
+    highShelf.gain.value = dsp.highDb;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = dsp.lpFreq;
+    lp.Q.value = dsp.lpQ;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeDriveCurve(dsp.drive);
+    shaper.oversample = '2x';
+
+    const dryDrive = ctx.createGain();
+    dryDrive.gain.value = 1 - dsp.drive * 0.42;
+
+    const wetDrive = ctx.createGain();
+    wetDrive.gain.value = dsp.drive * 0.68;
+
+    const postDrive = ctx.createGain();
+    postDrive.gain.value = 1;
+
+    const delay = ctx.createDelay(1.0);
+    delay.delayTime.value = dsp.delayTime;
+    const delayFb = ctx.createGain();
+    delayFb.gain.value = 0.36;
+    const delayWet = ctx.createGain();
+    delayWet.gain.value = dsp.delayMix;
+
+    const trim = ctx.createGain();
+    trim.gain.value = dsp.trimGain;
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = dsp.pan;
+
+    const outGain = ctx.createGain();
+    outGain.gain.value = 0;
+
+    hp.connect(lowShelf);
+    lowShelf.connect(midPeak);
+    midPeak.connect(highShelf);
+    highShelf.connect(lp);
+
+    lp.connect(dryDrive);
+    dryDrive.connect(postDrive);
+    lp.connect(shaper);
+    shaper.connect(wetDrive);
+    wetDrive.connect(postDrive);
+
+    postDrive.connect(trim);
+    postDrive.connect(delay);
+    delay.connect(delayFb);
+    delayFb.connect(delay);
+    delay.connect(delayWet);
+    delayWet.connect(trim);
+
+    trim.connect(panner);
+    panner.connect(outGain);
+    outGain.connect(dest);
+
+    const stemGains = {} as Record<StemKey, GainNode>;
+    const analysers = {} as Record<StemKey, AnalyserNode>;
+    const sources: AudioBufferSourceNode[] = [];
+    const separated = Boolean(buffers.stems);
+    const duration = buffers.stems
+      ? Math.min(...STEM_KEYS.map((k) => buffers.stems![k].duration))
+      : buffers.master?.duration ?? 16;
+
+    const { loopStart, loopEnd } = this.loopBounds(duration);
+    const safeOffset = duration > 0 ? ((startOffset % duration) + duration) % duration : 0;
+    const applyStems = this.section === 'studio';
+    const startAt = ctx.currentTime + 0.015;
+
+    if (buffers.stems) {
+      for (const key of STEM_KEYS) {
+        const src = ctx.createBufferSource();
+        src.buffer = buffers.stems[key];
+        src.loop = true;
+        src.loopStart = loopStart;
+        src.loopEnd = loopEnd;
+
+        const gain = ctx.createGain();
+        gain.gain.value = applyStems ? this.levelsState[key] : 1;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+
+        src.connect(gain);
+        gain.connect(analyser);
+        analyser.connect(hp);
+        src.start(startAt, safeOffset);
+
+        sources.push(src);
+        stemGains[key] = gain;
+        analysers[key] = analyser;
+      }
+    } else if (buffers.master) {
+      const src = ctx.createBufferSource();
+      src.buffer = buffers.master;
+      src.loop = true;
+      src.loopStart = loopStart;
+      src.loopEnd = loopEnd;
+
+      const bandSpecs: Record<StemKey, { type: BiquadFilterType; freq: number; q: number }> = {
+        bas: { type: 'lowpass', freq: 190, q: 0.75 },
+        drm: { type: 'bandpass', freq: 520, q: 0.85 },
+        voc: { type: 'bandpass', freq: 1900, q: 0.9 },
+        syn: { type: 'highpass', freq: 4200, q: 0.75 },
+      };
+
+      for (const key of STEM_KEYS) {
+        const filt = ctx.createBiquadFilter();
+        filt.type = bandSpecs[key].type;
+        filt.frequency.value = bandSpecs[key].freq;
+        filt.Q.value = bandSpecs[key].q;
+
+        const gain = ctx.createGain();
+        gain.gain.value = applyStems ? this.levelsState[key] : 1;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+
+        src.connect(filt);
+        filt.connect(gain);
+        gain.connect(analyser);
+        analyser.connect(hp);
+
+        stemGains[key] = gain;
+        analysers[key] = analyser;
+      }
+      src.start(startAt, safeOffset);
+      sources.push(src);
+    } else {
+      return null;
+    }
+
+    return {
+      trackId,
+      separated,
+      duration,
+      startedAt: startAt,
+      offsetAtStart: safeOffset,
+      loopStart,
+      loopEnd,
+      sources,
+      stemGains,
+      analysers,
+      outGain,
+      hp,
+      lowShelf,
+      midPeak,
+      highShelf,
+      lp,
+      shaper,
+      dryDrive,
+      wetDrive,
+      postDrive,
+      delay,
+      delayFb,
+      delayWet,
+      trim,
+      panner,
+      stopTimer: null,
+    };
+  }
+
+  private currentOffset(): number {
+    const deck = this.activeDeck;
+    if (!deck || !this.ctx || deck.duration <= 0) return 0;
+    const elapsed = Math.max(0, this.ctx.currentTime - deck.startedAt);
+    const pos = deck.offsetAtStart + elapsed;
+    if (pos < deck.loopEnd) return pos % deck.duration;
+    const span = Math.max(0.2, deck.loopEnd - deck.loopStart);
+    return deck.loopStart + ((pos - deck.loopStart) % span);
+  }
+
+  private mountDeck(next: Deck, xfadeS: number) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const prev = this.activeDeck;
+    this.activeDeck = next;
+
+    const now = ctx.currentTime;
+    const inGain = next.outGain.gain;
+    inGain.cancelScheduledValues(now);
+    if (prev) {
+      inGain.setValueCurveAtTime(curveSin(0, 1), now, xfadeS);
+      this.fadeOutAndDispose(prev, xfadeS);
+    } else {
+      inGain.setValueCurveAtTime(curveSin(0.22, 1), now, FADE_IN_S);
+    }
+
+    if (this.masterGain && !this.muted) {
+      const mg = this.masterGain.gain;
+      if (mg.value < 0.99) {
+        mg.cancelScheduledValues(now);
+        mg.setValueCurveAtTime(curveSin(Math.max(0.22, mg.value), 1), now, FADE_IN_S);
+      }
+    }
+    this.playing = true;
+    this.emit();
+  }
+
+  public async loadTrack(track: Track, manualSwitch = false) {
+    const isSame = this.track?.id === track.id;
+    this.track = track;
+    if (isSame && this.activeDeck?.trackId === track.id) return;
+
+    const token = ++this.switchToken;
+    this.loading = true;
+    this.emit();
+
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      this.loading = false;
+      this.emit();
+      return;
+    }
+
+    if (!this.muted && this.armed && ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Unlocked via armAutoUnlock
+      }
+    }
+
+    const masterBuf = await this.fetchBuffer(track.id, 'master');
+    if (token !== this.switchToken) return;
+    this.loading = false;
+
+    if (masterBuf && ctx.state === 'running' && !this.muted) {
+      const deck = this.createDeck(track.id, { master: masterBuf }, 0);
+      if (deck) {
+        this.mountDeck(deck, manualSwitch ? XFADE_MANUAL_S : XFADE_SECTION_S);
+      }
+    } else {
+      this.emit();
+    }
+
+    if (track.stems.length === 4) {
+      const decoded = await Promise.all(STEM_KEYS.map((k) => this.fetchBuffer(track.id, STEM_ENDPOINT[k])));
+      if (token !== this.switchToken) return;
+      if (decoded.every(Boolean)) {
+        const stemBuffers = {
+          voc: decoded[0]!,
+          drm: decoded[1]!,
+          bas: decoded[2]!,
+          syn: decoded[3]!,
+        };
+        if (ctx.state === 'running' && !this.muted) {
+          const offset = this.activeDeck?.trackId === track.id ? this.currentOffset() : 0;
+          const stemDeck = this.createDeck(track.id, { stems: stemBuffers }, offset);
+          if (stemDeck) {
+            this.mountDeck(stemDeck, XFADE_MANUAL_S);
+          }
+        }
+      }
+    }
+  }
 }
