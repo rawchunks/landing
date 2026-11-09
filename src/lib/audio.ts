@@ -792,4 +792,155 @@ class Player {
       }
     }
   }
+
+  public async resume(explicitUserToggle = true): Promise<boolean> {
+    if (explicitUserToggle) {
+      this.muted = false;
+      this.armed = true;
+    }
+    if (this.muted) return false;
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        return false;
+      }
+    }
+    if (ctx.state !== 'running') return false;
+
+    const now = ctx.currentTime;
+    if (this.masterGain) {
+      const mg = this.masterGain.gain;
+      mg.cancelScheduledValues(now);
+      mg.setValueCurveAtTime(curveSin(Math.max(0.22, mg.value), 1), now, FADE_IN_S);
+    }
+
+    if (!this.activeDeck && this.track) {
+      const buffers = this.getCachedBuffers(this.track.id);
+      if (buffers) {
+        const deck = this.createDeck(this.track.id, buffers, this.idleOffset);
+        if (deck) {
+          this.mountDeck(deck, FADE_IN_S);
+          return true;
+        }
+      }
+      void this.loadTrack(this.track, false);
+    } else if (this.activeDeck) {
+      this.playing = true;
+      this.emit();
+    }
+    return true;
+  }
+
+  public mute() {
+    this.idleOffset = this.progress().time;
+    this.idleEpoch = performance.now() / 1000;
+    this.muted = true;
+    this.playing = false;
+    const ctx = this.ctx;
+    if (ctx && this.masterGain) {
+      const now = ctx.currentTime;
+      const mg = this.masterGain.gain;
+      const cur = Math.max(0, mg.value);
+      mg.cancelScheduledValues(now);
+      if (cur > 0.001) {
+        mg.setValueCurveAtTime(curveCos(cur, 0), now, FADE_PAUSE_S);
+      } else {
+        mg.setValueAtTime(0, now);
+      }
+    }
+    this.emit();
+  }
+
+  public toggle(): boolean {
+    if (this.muted || !this.playing) {
+      void this.resume(true);
+      return true;
+    }
+    this.mute();
+    return false;
+  }
+
+  /** Click-free real seek inside the 16s extract; clears loop if seeking outside it. */
+  public seek(ratio: number, autoPlay = true) {
+    const clamped = Math.max(0, Math.min(0.992, ratio));
+    if (this.loopState && (clamped < this.loopState.start - 0.005 || clamped > this.loopState.end + 0.005)) {
+      this.loopState = null;
+    }
+    const dur = this.activeDeck?.duration ?? this.track?.extractSeconds ?? 16;
+    const targetSec = clamped * dur;
+
+    this.idleOffset = targetSec;
+    this.idleEpoch = performance.now() / 1000;
+
+    if (autoPlay && (this.muted || !this.playing)) {
+      this.muted = false;
+      this.armed = true;
+      void this.resume(true);
+    }
+
+    if (!this.ctx || !this.track) return;
+    const buffers = this.getCachedBuffers(this.track.id);
+    if (!buffers || this.ctx.state !== 'running' || this.muted) return;
+
+    const deck = this.createDeck(this.track.id, buffers, targetSec);
+    if (deck) {
+      this.mountDeck(deck, SEEK_FADE_S);
+    }
+  }
+
+  /** Sets or clears a live loop selection (ratios 0..1) on the active extract. */
+  public setLoop(startRatio: number | null, endRatio: number | null) {
+    if (startRatio === null || endRatio === null) {
+      this.loopState = null;
+    } else {
+      const a = Math.max(0, Math.min(0.95, Math.min(startRatio, endRatio)));
+      const b = Math.max(a + 0.05, Math.min(1, Math.max(startRatio, endRatio)));
+      this.loopState = { start: a, end: b };
+    }
+
+    const deck = this.activeDeck;
+    if (!deck || !this.ctx) return;
+
+    const cur = this.currentOffset();
+    const { loopStart, loopEnd } = this.loopBounds(deck.duration);
+    deck.loopStart = loopStart;
+    deck.loopEnd = loopEnd;
+    deck.offsetAtStart = cur;
+    deck.startedAt = this.ctx.currentTime;
+
+    for (const src of deck.sources) {
+      try {
+        src.loopStart = loopStart;
+        src.loopEnd = loopEnd;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.loopState && (cur < loopStart || cur >= loopEnd - 0.08)) {
+      this.seek(this.loopState.start, false);
+    }
+  }
+
+  public getLoop(): Loop | null {
+    return this.loopState ? { ...this.loopState } : null;
+  }
+
+  public setMixer(patch: Partial<Mixer>) {
+    this.mixerState = { ...this.mixerState, ...patch };
+    if (this.activeDeck) {
+      this.applyDeckDsp(this.activeDeck, 0.09);
+    }
+  }
+
+  public resetMixer() {
+    this.mixerState = { ...DEFAULT_MIXER };
+    if (this.activeDeck) {
+      this.applyDeckDsp(this.activeDeck, 0.14);
+    }
+  }
 }
