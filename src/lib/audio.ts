@@ -943,4 +943,54 @@ class Player {
       this.applyDeckDsp(this.activeDeck, 0.14);
     }
   }
+
+  public setSection(section: SectionId) {
+    if (this.section === section) return;
+    this.section = section;
+    const ctx = this.ctx;
+    if (ctx && this.sectionGain) {
+      const now = ctx.currentTime;
+      const target = section === 'studio' ? ACTIVE_GAIN : AMBIENT_GAIN;
+      const sg = this.sectionGain.gain;
+      const cur = sg.value;
+      sg.cancelScheduledValues(now);
+      sg.setValueCurveAtTime(target > cur ? curveSin(cur, target) : curveCos(cur, target), now, XFADE_SECTION_S);
+    }
+    if (this.activeDeck) {
+      this.applyDeckDsp(this.activeDeck, XFADE_SECTION_S);
+      this.applyDeckStems(this.activeDeck, XFADE_SECTION_S);
+    }
+  }
+
+  public setStage(stage: StageId) {
+    if (this.stage === stage) return;
+    this.stage = stage;
+    if (this.activeDeck) {
+      this.applyDeckDsp(this.activeDeck, XFADE_MANUAL_S);
+      this.applyDeckStems(this.activeDeck, XFADE_MANUAL_S);
+    }
+  }
+
+  public setTool(tool: ToolId) {
+    if (this.tool === tool) return;
+    this.tool = tool;
+    if (this.activeDeck && this.stage === 'edit') {
+      this.applyDeckDsp(this.activeDeck, XFADE_MANUAL_S);
+    }
+  }
+
+  public setMode(mode: EngineMode) {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    if (this.activeDeck && this.stage === 'generate') {
+      this.applyDeckDsp(this.activeDeck, XFADE_MANUAL_S);
+    }
+  }
+
+  public setLevels(levels: StemLevels) {
+    this.levelsState = { ...levels };
+    if (this.activeDeck) {
+      this.applyDeckStems(this.activeDeck, FADE_PAUSE_S);
+    }
+  }
 }
