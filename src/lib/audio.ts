@@ -993,4 +993,240 @@ class Player {
       this.applyDeckStems(this.activeDeck, FADE_PAUSE_S);
     }
   }
+
+  /** Clean poly-synth note for interactive Keys & Strudel Code. */
+  public triggerNote(midi: number, velocity = 0.78, durS = 0.28) {
+    const ctx = this.ensureContext();
+    const out = this.voiceGain;
+    if (!ctx || !out) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+    const oscA = ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(freq, now);
+
+    const oscB = ctx.createOscillator();
+    oscB.type = 'triangle';
+    oscB.frequency.setValueAtTime(freq * 1.004, now);
+
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    const baseCut = this.mixerState.fltOn ? Math.min(3600, this.mixerState.filterHz) : 3400;
+    flt.frequency.setValueAtTime(Math.max(420, baseCut), now);
+    flt.frequency.exponentialRampToValueAtTime(Math.max(260, baseCut * 0.35), now + durS);
+    flt.Q.value = 2.2;
+
+    const env = ctx.createGain();
+    const amp = Math.max(0.08, Math.min(0.45, velocity * 0.34));
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(amp, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + durS + 0.06);
+
+    oscA.connect(flt);
+    oscB.connect(flt);
+    flt.connect(env);
+    env.connect(out);
+
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + durS + 0.08);
+    oscB.stop(now + durS + 0.08);
+  }
+
+  /** Crisp 5-voice synthesized drum generator for interactive Drum Matrix & Strudel Code. */
+  public triggerDrum(voice: Drum, accent = 0.85) {
+    const ctx = this.ensureContext();
+    const out = this.voiceGain;
+    if (!ctx || !out) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const gain = Math.max(0.15, Math.min(1, accent));
+
+    if (voice === 'kick') {
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(148, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+      env.gain.setValueAtTime(0.8 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(env);
+      env.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.22);
+      return;
+    }
+
+    if (voice === 'snare') {
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1850;
+      bp.Q.value = 0.8;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.48 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(out);
+      src.start(now);
+      src.stop(now + 0.16);
+
+      const body = ctx.createOscillator();
+      const bEnv = ctx.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(210, now);
+      body.frequency.exponentialRampToValueAtTime(120, now + 0.07);
+      bEnv.gain.setValueAtTime(0.32 * gain, now);
+      bEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      body.connect(bEnv);
+      bEnv.connect(out);
+      body.start(now);
+      body.stop(now + 0.11);
+      return;
+    }
+
+    if (voice === 'clap') {
+      const noise = this.ensureNoiseBuffer(ctx);
+      for (let i = 0; i < 3; i++) {
+        const t = now + i * 0.011;
+        const src = ctx.createBufferSource();
+        src.buffer = noise;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1350;
+        bp.Q.value = 1.1;
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.36 * gain, t);
+        env.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(out);
+        src.start(t);
+        src.stop(t + 0.1);
+      }
+      return;
+    }
+
+    if (voice === 'hat') {
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureNoiseBuffer(ctx);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 7400;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.28 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      src.connect(hp);
+      hp.connect(env);
+      env.connect(out);
+      src.start(now);
+      src.stop(now + 0.065);
+      return;
+    }
+
+    // perc
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(290, now + 0.08);
+    env.gain.setValueAtTime(0.38 * gain, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(env);
+    env.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public dispose() {
+    this.switchToken++;
+    if (this.activeDeck) {
+      this.fadeOutAndDispose(this.activeDeck, FADE_STOP_S);
+      this.activeDeck = null;
+    }
+    this.playing = false;
+    this.emit();
+  }
+
+  /** Real per-stem FFT RMS energy when playing, smooth harmonic pulse when muted/idle. */
+  public levels(clockSec: number): StemLevels {
+    const deck = this.activeDeck;
+    if (deck && this.ctx?.state === 'running' && this.playing && !this.muted) {
+      const readRms = (key: StemKey): number => {
+        const analyser = deck.analysers[key];
+        analyser.getFloatTimeDomainData(this.stemBuffer);
+        let sum = 0;
+        for (let i = 0; i < this.stemBuffer.length; i++) {
+          const s = this.stemBuffer[i];
+          sum += s * s;
+        }
+        const rms = Math.sqrt(sum / this.stemBuffer.length);
+        return Math.min(1, rms * 4.4);
+      };
+      return {
+        voc: readRms('voc'),
+        drm: readRms('drm'),
+        bas: readRms('bas'),
+        syn: readRms('syn'),
+      };
+    }
+
+    const beat = clockSec * 1.9;
+    const kick = Math.pow(0.5 + 0.5 * Math.cos(beat * Math.PI * 2), 6);
+    const pulse = (phase: number, speed: number) => 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(beat * speed + phase));
+    return {
+      voc: this.levelsState.voc * pulse(0.4, 1.3),
+      drm: this.levelsState.drm * Math.max(0.18, kick),
+      bas: this.levelsState.bas * pulse(1.7, 2.0),
+      syn: this.levelsState.syn * pulse(3.1, 0.9),
+    };
+  }
+
+  public progress(): { time: number; duration: number; ratio: number } {
+    const deck = this.activeDeck;
+    if (deck && this.ctx?.state === 'running' && this.playing && !this.muted && deck.duration > 0) {
+      const time = this.currentOffset();
+      return { time, duration: deck.duration, ratio: Math.min(1, Math.max(0, time / deck.duration)) };
+    }
+    const dur = this.track?.extractSeconds ?? 16;
+    const elapsed = Math.max(0, performance.now() / 1000 - this.idleEpoch);
+    let t: number;
+    if (this.loopState) {
+      const ls = this.loopState.start * dur;
+      const le = this.loopState.end * dur;
+      const span = Math.max(0.5, le - ls);
+      t = ls + ((((this.idleOffset + elapsed - ls) % span) + span) % span);
+    } else {
+      t = (this.idleOffset + elapsed) % dur;
+    }
+    return { time: t, duration: dur, ratio: Math.min(1, Math.max(0, t / dur)) };
+  }
+
+  public peaks(): Peaks {
+    const id = this.track?.id;
+    if (!id) {
+      return { master: null, stems: { voc: null, drm: null, bas: null, syn: null } };
+    }
+    return {
+      master: this.peaksCache.get(`${id}:master`) ?? null,
+      stems: {
+        voc: this.peaksCache.get(`${id}:vocals`) ?? null,
+        drm: this.peaksCache.get(`${id}:drums`) ?? null,
+        bas: this.peaksCache.get(`${id}:bass`) ?? null,
+        syn: this.peaksCache.get(`${id}:other`) ?? null,
+      },
+    };
+  }
 }
+
+export const player = new Player();
