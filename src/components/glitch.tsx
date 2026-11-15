@@ -1,151 +1,75 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { COLORS } from '../lib/theme';
-
-export interface Line {
-  x: number;
-  height: number;
-  opacity: number;
-  color: string;
-  top: number;
-  width: number;
-}
+import React, { useEffect, useRef, useState } from 'react';
+import { useStudio } from '../lib/studio';
 
 export interface Props {
-  children?: React.ReactNode;
-  text?: string;
-  intensity?: 'low' | 'medium' | 'high';
-  animated?: boolean;
+  text: string;
   className?: string;
-  style?: React.CSSProperties;
+  as?: 'span' | 'h1' | 'h2' | 'p';
+  scrambleOnHover?: boolean;
 }
 
-const CHARS = '!@#$%^&*()_+-=[]{}|;:,.<>?~/\\01';
+const GLYPHS = '01/#_+-=[]*<>';
 
 export const Glitch: React.FC<Props> = ({
-  children,
   text,
-  intensity = 'medium',
-  animated = true,
   className = '',
-  style = {},
+  as: Tag = 'span',
+  scrambleOnHover = false,
 }) => {
-  const [displayText, setDisplayText] = useState(text || '');
-  const [active, setActive] = useState(false);
-  const [dim, setDim] = useState({ w: 800, h: 600 });
+  const { paused } = useStudio();
+  const [shown, setShown] = useState(text);
+  const frameRef = useRef(0);
 
-  useEffect(() => {
-    const handleResize = () => {
-      setDim({ w: window.innerWidth, h: window.innerHeight });
-    };
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  // Text glitch effect
-  useEffect(() => {
-    if (!text || !animated) {
-      if (text) setDisplayText(text);
+  const runDecode = () => {
+    if (paused) {
+      setShown(text);
       return;
     }
+    cancelAnimationFrame(frameRef.current);
+    const start = performance.now();
+    const duration = Math.min(540, Math.max(260, text.length * 10));
 
-    const freq = intensity === 'low' ? 3500 : intensity === 'high' ? 1200 : 2200;
-    const interval = setInterval(() => {
-      if (Math.random() < 0.25) {
-        const glitched = text
-          .split('')
-          .map((ch) => {
-            if (ch === ' ') return ' ';
-            return Math.random() < 0.25 ? CHARS[Math.floor(Math.random() * CHARS.length)] : ch;
-          })
-          .join('');
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const locked = Math.floor(eased * text.length);
 
-        setDisplayText(glitched);
-        setTimeout(() => setDisplayText(text), 140);
+      let out = '';
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === ' ' || ch === '.' || ch === '\n' || i < locked) {
+          out += ch;
+        } else if (i < locked + 5) {
+          out += GLYPHS[(i * 7 + Math.floor(now / 45)) % GLYPHS.length];
+        } else {
+          out += ch;
+        }
       }
-    }, freq);
+      setShown(out);
 
-    return () => clearInterval(interval);
-  }, [text, intensity, animated]);
+      if (progress < 1) {
+        frameRef.current = requestAnimationFrame(step);
+      } else {
+        setShown(text);
+      }
+    };
 
-  // Container vertical glitch lines
-  const lines = useMemo(() => {
-    const count = intensity === 'low' ? 4 : intensity === 'high' ? 12 : 7;
-    const arr: Line[] = [];
-    for (let i = 0; i < count; i++) {
-      const colIdx = Math.floor(Math.random() * 3);
-      const color = colIdx === 0 ? COLORS.primary : colIdx === 1 ? COLORS.secondary : COLORS.accent;
-      arr.push({
-        x: Math.random() * dim.w,
-        top: Math.random() * dim.h,
-        height: Math.random() * 80 + 30,
-        width: Math.random() < 0.8 ? 1 : 2.5,
-        opacity: Math.random() * 0.4 + 0.1,
-        color,
-      });
-    }
-    return arr;
-  }, [intensity, dim]);
+    frameRef.current = requestAnimationFrame(step);
+  };
 
   useEffect(() => {
-    if (!animated) return;
-    const interval = setInterval(() => {
-      if (Math.random() < 0.03) {
-        setActive(true);
-        setTimeout(() => setActive(false), 180);
-      }
-    }, 2500);
-    return () => clearInterval(interval);
-  }, [animated]);
-
-  if (text !== undefined && !children) {
-    return (
-      <span
-        className={className}
-        style={{
-          fontFamily: 'var(--font-family)',
-          display: 'inline-block',
-          ...style,
-        }}
-      >
-        {displayText}
-      </span>
-    );
-  }
+    runDecode();
+    return () => cancelAnimationFrame(frameRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, paused]);
 
   return (
-    <div
-      className={className}
-      style={{
-        position: 'relative',
-        border: '1px solid var(--border-dim)',
-        backgroundColor: 'rgba(8, 8, 8, 0.75)',
-        ...style,
-      }}
+    <Tag
+      className={`glitch-text ${className}`}
+      data-text={text}
+      onMouseEnter={scrambleOnHover ? runDecode : undefined}
     >
-      {/* Glitch vertical lines */}
-      {lines.map((l, idx) => (
-        <div
-          key={idx}
-          style={{
-            position: 'absolute',
-            left: `${l.x + (active ? (Math.random() * 16 - 8) : 0)}px`,
-            top: `${l.top}px`,
-            width: `${l.width}px`,
-            height: `${l.height}px`,
-            backgroundColor: l.color,
-            opacity: active ? l.opacity * 2 : l.opacity * 0.4,
-            pointerEvents: 'none',
-            zIndex: 1,
-            transition: 'all 0.08s ease',
-          }}
-        />
-      ))}
-
-      {/* Content wrapper */}
-      <div style={{ position: 'relative', zIndex: 2, height: '100%', width: '100%' }}>
-        {children}
-      </div>
-    </div>
+      {shown}
+    </Tag>
   );
 };
