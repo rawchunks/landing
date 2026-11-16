@@ -1,5 +1,4 @@
 import React from 'react';
-import { Glitch } from './glitch';
 import { Button } from './button';
 
 export interface Props {
@@ -38,11 +37,11 @@ export const Modal: React.FC<Props> = ({ open, onClose, title, children, width =
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <Glitch
+        <div
           style={{
             padding: '20px',
             border: '1px solid var(--primary)',
-            boxShadow: 'var(--glow-primary)',
+            backgroundColor: 'var(--surface)',
             display: 'flex',
             flexDirection: 'column',
             gap: '16px',
@@ -67,7 +66,7 @@ export const Modal: React.FC<Props> = ({ open, onClose, title, children, width =
             </Button>
           </div>
           <div>{children}</div>
-        </Glitch>
+        </div>
       </div>
     </div>
   );
