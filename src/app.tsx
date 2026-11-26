@@ -1,48 +1,51 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { Provider, useStudio } from './lib/studio';
+import type { SectionId } from './lib/audio';
 import { Header } from './components/header';
-import { Hero } from './pages/hero';
-import { Features } from './pages/features';
-import { Showcase } from './pages/showcase';
-import { Stack } from './pages/stack';
 import { Footer } from './components/footer';
+import { Hero } from './pages/hero';
+import { Pipeline } from './pages/pipeline';
+import { Stack } from './pages/stack';
 import './styles/styles.css';
 
-export type Section = 'hero' | 'features' | 'showcase' | 'stack';
+const SECTIONS: readonly { id: SectionId; label: string }[] = [
+  { id: 'hero', label: 'Signal' },
+  { id: 'studio', label: 'Studio' },
+  { id: 'build', label: 'Build' },
+];
 
-export const App: React.FC = () => {
-  const [activeSection, setActiveSection] = useState<Section>('hero');
+const Landing: React.FC = () => {
+  const { section, setSection } = useStudio();
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const scrollTo = (id: string) => {
     const el = document.getElementById(id);
     const container = containerRef.current;
-    if (el && container) {
-      const top = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-      container.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-    }
+    if (!el || !container) return;
+    const top = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    container.scrollTo({ top, behavior: reduced ? 'instant' : 'smooth' });
   };
 
   useEffect(() => {
-    const sections = ['hero', 'features', 'showcase', 'stack'];
-    const elements = sections.map((s) => document.getElementById(s)).filter(Boolean) as HTMLElement[];
+    const container = containerRef.current;
+    if (!container) return;
+    const elements = SECTIONS.map((s) => document.getElementById(s.id)).filter(Boolean) as HTMLElement[];
 
-    const observer = new IntersectionObserver(
+    const io = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
-            setActiveSection(entry.target.id as Section);
+            setSection(entry.target.id as SectionId);
           }
         });
       },
-      {
-        root: containerRef.current,
-        threshold: 0.5,
-      }
+      { root: container, threshold: 0.5 },
     );
 
-    elements.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, []);
+    elements.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [setSection]);
 
   return (
     <div className="viewport">
@@ -50,67 +53,51 @@ export const App: React.FC = () => {
       <div className="scanlines" aria-hidden="true" />
       <Header onNavClick={scrollTo} />
 
-      {/* Snap-Scrolling Main Feed */}
-      <main id="main" ref={containerRef} className="snap-container" onClick={(event) => {
-        const link = (event.target as HTMLElement).closest('a[href^="#"]');
-        if (link) { event.preventDefault(); scrollTo(link.getAttribute('href')!.slice(1)); }
-      }}>
+      <main
+        id="main"
+        ref={containerRef}
+        className="snap-container"
+        onClick={(event) => {
+          const link = (event.target as HTMLElement).closest('a[href^="#"]');
+          if (link) {
+            event.preventDefault();
+            scrollTo(link.getAttribute('href')!.slice(1));
+          }
+        }}
+      >
         <section id="hero" className="snap-section">
-          <Hero onExplore={() => scrollTo('features')} />
+          <Hero onExplore={() => scrollTo('studio')} />
         </section>
 
-        <section id="features" className="snap-section">
-          <Features onNext={() => scrollTo('showcase')} />
+        <section id="studio" className="snap-section">
+          <Pipeline />
         </section>
 
-        <section id="showcase" className="snap-section">
-          <Showcase onNext={() => scrollTo('stack')} />
-        </section>
-
-        <section id="stack" className="snap-section" style={{ justifyContent: 'space-between' }}>
-          <Stack onNext={() => scrollTo('hero')} />
+        <section id="build" className="snap-section snap-stack">
+          <Stack />
           <Footer onNavClick={scrollTo} />
         </section>
       </main>
 
-      {/* Snap Indicator Dots */}
-      <div
-        style={{
-          position: 'fixed',
-          right: '20px',
-          top: '50%',
-          transform: 'translateY(-50%)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-          zIndex: 100,
-        }}
-        className="section-dots"
-      >
-        {(['hero', 'features', 'showcase', 'stack'] as const).map((s) => (
+      <nav className="section-dots" aria-label="Sections">
+        {SECTIONS.map((s) => (
           <button
-            key={s}
-            onClick={() => scrollTo(s)}
-            style={{
-              width: activeSection === s ? '24px' : '8px',
-              height: '8px',
-              backgroundColor: activeSection === s ? 'var(--primary)' : 'rgba(255, 255, 255, 0.25)',
-              border: 'none',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-            }}
-            title={s === 'showcase' ? 'Editor' : s === 'stack' ? 'Build with us' : s}
-            aria-label={s === 'showcase' ? 'Editor' : s === 'stack' ? 'Build with us' : s}
-            aria-current={activeSection === s ? 'location' : undefined}
+            key={s.id}
+            type="button"
+            className={`dot-btn ${section === s.id ? 'is-active' : ''}`}
+            onClick={() => scrollTo(s.id)}
+            title={s.label}
+            aria-label={s.label}
+            aria-current={section === s.id ? 'location' : undefined}
           />
         ))}
-      </div>
-
-      <style>{`
-        @media (max-width: 768px) {
-          .section-dots { display: none !important; }
-        }
-      `}</style>
+      </nav>
     </div>
   );
 };
+
+export const App: React.FC = () => (
+  <Provider>
+    <Landing />
+  </Provider>
+);
