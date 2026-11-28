@@ -1370,3 +1370,278 @@ void main() {
   fragColor = vec4(vPacket * (5.2 / (3.14159265 * 6.25)) * w * w, 0.0);
 }
 `;
+
+/* ============================================================================
+   9. SLEEVE — Block 5 Exact 1-DOF Rigid-Foldable Miura-Ori Origami Sleeve
+   Distilled from deformation/10 (closed-form Miura kinematics, 0 KB VAT!)
+   + optics/02 (tilt-reactive lenticular cover) + print/04 (letterpress crispness)
+   ============================================================================ */
+
+export const SLEEVE_VERT = /* glsl */ `
+uniform float uOpen;       // [0..1] dihedral unfold parameter
+uniform float uBass;       // gentle bass breathing when live
+uniform float uLive;
+uniform vec2  uGrid;       // (nx, nz) matching PlaneGeometry segments
+uniform vec2  uFacet;      // (facetA, facetB) scale in world units
+
+out vec2 vSheetUv;
+out vec3 vWorldPos;
+out vec2 vFacetUv;
+out float vFoldEdge;
+
+void main() {
+  // Exact 1-DOF Miura-ori rigid-foldable kinematics (deformation/10)
+  const float GAMMA = 1.18682389; // 68 deg acute parallelogram angle
+  float u = clamp(uOpen + 0.025 * uBass * uLive, 0.0, 1.0);
+  float theta = mix(1.32, 0.14, u);
+
+  float sg = sin(GAMMA);
+  float cg = cos(GAMMA);
+  float st = sin(theta);
+  float ct = cos(theta);
+
+  float sinEta = st * sg;
+  float cosEta = sqrt(max(1.0 - sinEta * sinEta, 1e-6));
+
+  float a = uFacet.x;
+  float b = uFacet.y;
+  float Lx = b * cosEta;
+  float H  = b * sinEta;
+  float V  = a * cg / cosEta;
+  float Lz = a * ct * sg / cosEta;
+
+  float nx = max(uGrid.x, 1.0);
+  float nz = max(uGrid.y, 1.0);
+  float halfWx = 0.5 * (nx * Lx + V);
+  float halfWz = 0.5 * (nz * Lz);
+
+  float fi = floor(uv.x * nx + 0.5);
+  float fj = floor(uv.y * nz + 0.5);
+  float iMod = mod(fi, 2.0);
+  float jMod = mod(fj, 2.0);
+
+  // Oriented upright in XY plane facing +Z with Z fold depth
+  vec3 pos = vec3(
+    fi * Lx + jMod * V - halfWx,
+    fj * Lz - halfWz,
+    (iMod - 0.5) * H
+  );
+
+  vSheetUv = uv;
+  vFacetUv = uv * vec2(nx, nz);
+  vFoldEdge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+
+  vec4 wp = modelMatrix * vec4(pos, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const SLEEVE_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform sampler2D uCoverTex;
+uniform float uHasCover;
+uniform vec2  uTilt;       // pointer/gyro tilt driving optics/02 lenticular shift
+uniform float uOpen;
+uniform float uLive;
+uniform float uAlpha;
+
+in vec2 vSheetUv;
+in vec3 vWorldPos;
+in vec2 vFacetUv;
+in float vFoldEdge;
+
+out vec4 fragColor;
+
+void main() {
+  // Exact flat origami facet normal via screen-space derivatives (zero crease blur!)
+  vec3 N = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)) + vec3(1e-6));
+  if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+
+  float noV = max(dot(N, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 3.0);
+
+  // Crisp scored origami mountain/valley crease lines
+  vec2 fCell = fract(vFacetUv);
+  float creaseDist = min(min(fCell.x, 1.0 - fCell.x), min(fCell.y, 1.0 - fCell.y));
+  float fwC = max(fwidth(creaseDist), 0.004);
+  float creaseLine = 1.0 - smoothstep(0.012, 0.012 + fwC * 1.6, creaseDist);
+
+  // Tilt-reactive lenticular cylindrical lens selector (optics/02)
+  const float pitch = 0.014;
+  float lane = fract(vSheetUv.x / pitch) - 0.5;
+  vec3 lensN = normalize(vec3(lane * 0.95, 0.0, sqrt(max(1.0 - sq(lane * 0.95), 0.05))));
+  float viewShift = dot(V.xy + uTilt * 0.42, vec2(1.0, 0.25));
+  float phase = (vSheetUv.x / pitch) + viewShift * 1.35;
+  float fwLens = max(fwidth(phase), 0.05);
+  float choose = mix(smoothstep(-0.22, 0.22, sin(TAU * phase)), 0.5, smoothstep(0.35, 1.1, fwLens));
+
+  // View A: live pressed sleeve cover art (or cohesive dark anodized carbon sleeve)
+  vec3 coverCol = vec3(0.015, 0.019, 0.024);
+  if (uHasCover > 0.5) {
+    vec2 covUv = clamp(vSheetUv + uTilt * 0.018, vec2(0.01), vec2(0.99));
+    coverCol = texture(uCoverTex, covUv).rgb * 0.42;
+  }
+
+  // View B: acid-green / cyan schematic blueprint revealed on tilt!
+  float hexD = hexEdgeDist(vSheetUv * 12.0);
+  float bpLine = 1.0 - smoothstep(0.02, 0.02 + max(fwidth(hexD), 0.004) * 1.5, hexD);
+  vec3 blueprintCol = vec3(0.008, 0.016, 0.014) + vec3(0.0, 0.58, 0.20) * bpLine * 0.48;
+
+  // Blend cover art & blueprint smoothly via lenticular tilt angle
+  float tiltMag = clamp(length(uTilt) * 1.15, 0.0, 1.0);
+  vec3 faceAlbedo = mix(coverCol, mix(coverCol, blueprintCol, choose * 0.72), 0.20 + 0.65 * tiltMag);
+
+  // Print/04 letterpress dark ink-squeeze meniscus border & cotton paper micro-tooth
+  float tooth = vnoise(vSheetUv * 96.0);
+  float borderD = abs(vFoldEdge - 0.035);
+  float meniscus = exp(-sq(borderD / 0.009)) * 0.72;
+  faceAlbedo = mix(faceAlbedo, vec3(0.006, 0.008, 0.010), meniscus * 0.72);
+  faceAlbedo *= 0.92 + 0.14 * tooth;
+
+  vec3 lKey = normalize(vec3(0.45, 0.78, 0.44));
+  vec3 lRim = normalize(vec3(-0.76, 0.32, 0.52));
+  float diff = max(dot(N, lKey), 0.0);
+  // Clamped dark-anodized specular prevents any single Miura facet from flashing pale grey
+  float specRaw = pow(max(dot(normalize(N + lensN * 0.18), normalize(lKey + V)), 1e-6), 56.0);
+  float spec = min(specRaw, 0.38);
+  float rim  = max(dot(N, lRim), 0.0) * fres;
+
+  vec3 col = faceAlbedo * (0.28 + 0.34 * diff);
+  col += vec3(0.20, 0.30, 0.26) * spec * 0.11;
+  col += vec3(0.0, 1.02, 0.30) * creaseLine * (0.34 + 0.42 * (1.0 - uOpen) + 0.24 * uLive);
+  col += vec3(0.0, 0.32, 0.44) * rim * 0.34;
+
+  // Crisp anodized cut-edge rim catchlight
+  float cutEdge = 1.0 - smoothstep(0.0, 0.012, vFoldEdge);
+  col += vec3(0.14, 0.24, 0.20) * cutEdge;
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
+
+/* ============================================================================
+   10. OWN — Block 5 CNC-Engraved 80/20 Split Ownership Ring + Planck Glint
+   Distilled from sculpt/16+23 (profileEngrave V-cutter) + thermal/06 (planckBlackbody)
+   ============================================================================ */
+
+export const OWN_VERT = /* glsl */ `
+out vec3 vLocalPos;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+
+void main() {
+  vLocalPos = position;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const OWN_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform float uSplit;       // 0.80 (80% creator / 20% treasury)
+uniform float uSplitPulse;  // [0..1] decaying impulse when user selects price chip
+uniform float uTime;
+uniform float uLive;
+uniform float uEnergy;
+uniform float uAlpha;
+
+in vec3 vLocalPos;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+
+out vec4 fragColor;
+
+// Exact analytical Planck blackbody radiation (thermal/06)
+vec3 planckBlackbody(float tempK) {
+  float t = clamp(tempK, 650.0, 2400.0);
+  const vec3 lambdaUm = vec3(0.645, 0.538, 0.460);
+  const vec3 c2 = vec3(14387.77);
+  vec3 l5 = lambdaUm * lambdaUm * lambdaUm * lambdaUm * lambdaUm;
+
+  vec3 rad = (1.0 / l5) / max(exp(c2 / (lambdaUm * t)) - 1.0, vec3(1e-6));
+  vec3 radRef = (1.0 / l5) / (exp(c2 / (lambdaUm * 1750.0)) - 1.0);
+  vec3 col = rad / max(radRef.r, 1e-6);
+
+  float draper = smoothstep(720.0, 860.0, tempK);
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  return col * draper * 4.8 / (1.0 + 0.14 * lum);
+}
+
+// Sculpt/23 CNC V-cutter profile engraving (halfAngle ~ 38 deg)
+float vCutterRelief(float radialDist, float width) {
+  float fw = max(fwidth(radialDist), 0.001);
+  float w = max(width, fw * 1.2);
+  return 1.0 - smoothstep(0.0, w, radialDist);
+}
+
+void main() {
+  // Polar angle measured clockwise from 12 o'clock (+Y) in local XY ring plane
+  vec2 xy = vLocalPos.xy;
+  float r = length(xy);
+  float ang = atan(xy.x, xy.y); // 0 at top (+Y), increasing clockwise
+  float normA = fract(ang / TAU); // [0, 1)
+
+  vec3 N = normalize(vWorldNormal + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+  float noV = max(dot(N, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 3.0);
+
+  // Split boundary detents at 0.0 (top) and uSplit (0.80)
+  float split = clamp(uSplit, 0.05, 0.95);
+  float dSeam0 = min(normA, 1.0 - normA);
+  float dSeam1 = abs(normA - split);
+  float seamGap = min(dSeam0, dSeam1);
+
+  float fwA = max(fwidth(normA), 0.001);
+  float isGap = 1.0 - smoothstep(0.004, 0.004 + fwA * 1.8, seamGap);
+  float isCreator = 1.0 - smoothstep(split - fwA, split + fwA, normA);
+
+  // 20 precision CNC radial ticks (every 5% around circle)
+  float tickDist = abs(fract(normA * 20.0 + 0.5) - 0.5) / 20.0;
+  float engraveTick = vCutterRelief(tickDist, 0.0018);
+
+  // Concentric CNC V-groove channel running along ring midline
+  float midDist = abs(fract(r * 6.0) - 0.5);
+  float vGroove = vCutterRelief(midDist, 0.08);
+
+  vec3 cAcid = vec3(0.0, 1.0, 0.255);
+  vec3 cMag  = vec3(1.0, 0.0, 0.627);
+  vec3 arcTint = mix(cMag, cAcid, isCreator);
+
+  // Dark anodized titanium ring chassis + recessed CNC groove highlights
+  vec3 lKey = normalize(vec3(0.45, 0.78, 0.48));
+  float ndl = max(dot(N, lKey), 0.0);
+  float spec = pow(max(dot(N, normalize(lKey + V)), 1e-6), 54.0);
+
+  vec3 chassis = vec3(0.022, 0.025, 0.030) * (0.35 + 0.65 * ndl) + vec3(0.32, 0.36, 0.40) * spec;
+  vec3 emissiveArc = arcTint * (0.82 + 0.42 * vGroove + 0.32 * uEnergy * uLive) * (1.0 - isGap);
+
+  vec3 col = chassis * (1.0 - 0.55 * engraveTick);
+  col += emissiveArc * (0.68 + 0.48 * fres);
+  // Subtle crisp tick recess highlight
+  col += arcTint * engraveTick * 0.45 * (1.0 - isGap);
+
+  // Thermal/06 Planck blackbody spark glint traveling from seam detents on split chip change!
+  float pulse = clamp(uSplitPulse, 0.0, 1.0);
+  if (pulse > 0.005) {
+    float waveDist = abs(seamGap - (1.0 - pulse) * 0.14);
+    float hotZone = exp(-sq(waveDist / 0.028)) * pulse;
+    float tempK = mix(850.0, 2250.0, clamp(hotZone * 1.25, 0.0, 1.0));
+    col += planckBlackbody(tempK) * hotZone * 0.95;
+  }
+
+  // Subtle HDR edge glint right on the 80/20 CNC seam bevels
+  float bevelGlint = exp(-sq((seamGap - 0.008) / 0.004)) * (0.45 + 1.35 * pulse);
+  col += vec3(0.85, 1.0, 0.92) * bevelGlint;
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
