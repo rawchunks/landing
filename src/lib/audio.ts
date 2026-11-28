@@ -84,15 +84,22 @@ export interface Snapshot {
   trackId: string | null;
 }
 
-// App-identical envelope timings (app/src/lib/audio.ts)
 const FADE_IN_S = 0.14;
-const FADE_PAUSE_S = 0.12;
-const FADE_STOP_S = 0.3;
-const XFADE_MANUAL_S = 0.32;
+const FADE_PAUSE_S = 0.1;
+const FADE_STOP_S = 0.28;
+const XFADE_MANUAL_S = 0.3;
+const XFADE_UPGRADE_S = 0.26;
 const XFADE_SECTION_S = 0.42;
 const SEEK_FADE_S = 0.028;
 const AMBIENT_GAIN = 0.26;
 const ACTIVE_GAIN = 0.88;
+const TICK_GAIN = ACTIVE_GAIN * Math.pow(10, -18 / 20);
+const RATE_MIN = 0.25;
+const RATE_MAX = 2.2;
+const RATE_HOLD_MS = 140;
+
+const TICK_PITCH = [0.97, 1.0, 1.035, 0.99] as const;
+const EMPTY_PEAKS = new Float32Array(PEAK_BARS);
 
 export const PEAK_BARS = 64;
 
@@ -115,12 +122,21 @@ export function createTelemetry(): Telemetry {
 }
 
 const STEM_KEYS: readonly StemKey[] = ['voc', 'drm', 'bas', 'syn'];
-const STEM_ENDPOINT: Record<StemKey, SeparatedStem> = {
+
+const STEM_ENDPOINT: Record<Stem, SeparatedStem> = {
   voc: 'vocals',
   drm: 'drums',
   bas: 'bass',
   syn: 'other',
 };
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function logBand(v: number): number {
+  return clamp((20 * Math.log10(Math.max(v, 1e-5)) + 90) / 70, 0, 1);
+}
 
 function curveSin(from: number, to: number, steps = 32): Float32Array<ArrayBuffer> {
   const arr = new Float32Array(new ArrayBuffer(steps * 4));
@@ -143,7 +159,7 @@ function curveCos(from: number, to: number, steps = 32): Float32Array<ArrayBuffe
 function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
   const n = 256;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
-  const k = 1 + amount * 28;
+  const k = 1 + amount * 26;
   for (let i = 0; i < n; i++) {
     const x = (i * 2) / (n - 1) - 1;
     curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
@@ -180,36 +196,39 @@ interface Deck {
   trackId: string;
   separated: boolean;
   duration: number;
-  startedAt: number;
-  offsetAtStart: number;
+  rateChangedAt: number;
+  posAtRateChange: number;
+  rate: number;
   loopStart: number;
   loopEnd: number;
   sources: AudioBufferSourceNode[];
-  stemGains: Record<StemKey, GainNode>;
-  analysers: Record<StemKey, AnalyserNode>;
+  stemGains: Record<Stem, GainNode>;
+  analysers: Record<Stem, AnalyserNode>;
   outGain: GainNode;
   hp: BiquadFilterNode;
-  lowShelf: BiquadFilterNode;
-  midPeak: BiquadFilterNode;
-  highShelf: BiquadFilterNode;
   lp: BiquadFilterNode;
   shaper: WaveShaperNode;
   dryDrive: GainNode;
   wetDrive: GainNode;
   postDrive: GainNode;
-  delay: DelayNode;
-  delayFb: GainNode;
-  delayWet: GainNode;
-  trim: GainNode;
-  panner: StereoPannerNode;
   stopTimer: number | null;
+}
+
+interface Dsp {
+  hpFreq: number;
+  lpFreq: number;
+  lpQ: number;
+  drive: number;
 }
 
 class Player {
   private ctx: AudioContext | null = null;
+  private busGain: GainNode | null = null;
+  private masterAnalyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
   private sectionGain: GainNode | null = null;
   private voiceGain: GainNode | null = null;
+  private tickGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private activeDeck: Deck | null = null;
   private fadeOutDeck: Deck | null = null;
@@ -217,16 +236,40 @@ class Player {
   private bufferCache = new Map<string, AudioBuffer>();
   private inflight = new Map<string, Promise<AudioBuffer | null>>();
   private peaksCache = new Map<string, Float32Array>();
+
+  // Preallocated zero-GC telemetry buffers
+  private stemTimeBuf = new Float32Array(256);
+  private freqDbBuf = new Float32Array(128);
+  private prevMagBuf = new Float32Array(128);
+  private masterTimeBytes = new Uint8Array(256);
   private stemBuffer = new Float32Array(256);
 
   private track: Track | null = null;
+  private stemsMuted: Record<Stem, boolean> = {
+    voc: false,
+    drm: false,
+    bas: false,
+    syn: false,
+  };
+  private solo: Stem | null = null;
   private section: SectionId = 'hero';
   private stage: StageId = 'stems';
   private tool: ToolId = 'mixer';
   private mode: EngineMode = 'master';
   private levelsState: StemLevels = { voc: 0.9, drm: 0.95, bas: 0.85, syn: 0.85 };
   private mixerState: Mixer = { ...DEFAULT_MIXER };
-  private loopState: Loop | null = null;
+  private loopState: Loop = { start: 0, end: 1, active: false };
+
+  private targetRate = 1;
+  private rateSetAt = 0;
+  private pausedOffset = 0;
+
+  private subAvg = 0;
+  private subKickEnv = 0;
+  private transientEnv = 0;
+  private lastTelemetryMs = 0;
+  private tickVariant = 0;
+  private peaksVersion = 0;
   private idleOffset = 0;
   private idleEpoch = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
 
@@ -234,13 +277,32 @@ class Player {
   private muted = false;
   private playing = false;
   private loading = false;
+  private loadingTrackId: string | null = null;
+  private pendingAutoPlay = false;
   private switchToken = 0;
   private gestureBound = false;
-  private listeners = new Set<(snap: Snapshot) => void>();
+  private listeners = new Set<(s: State) => void>();
 
-  public subscribe(fn: (snap: Snapshot) => void): () => void {
+  public get state(): State {
+    return {
+      armed: this.armed,
+      playing: this.playing && !this.muted,
+      loading: this.loading,
+      muted: this.muted,
+      separated: Boolean(this.activeDeck?.separated),
+      stemCount: this.activeDeck?.separated ? 4 : (this.track?.stems.length ?? 0),
+      trackId: this.track?.id ?? null,
+      stemsMuted: { ...this.stemsMuted },
+      solo: this.solo,
+      mixer: { ...this.mixerState },
+      loop: { ...this.loopState },
+      peaksVersion: this.peaksVersion,
+    };
+  }
+
+  public subscribe(fn: (s: State) => void): () => void {
     this.listeners.add(fn);
-    fn(this.snapshot());
+    fn(this.state);
     return () => this.listeners.delete(fn);
   }
 
@@ -256,7 +318,7 @@ class Player {
   }
 
   private emit() {
-    const snap = this.snapshot();
+    const snap = this.state;
     this.listeners.forEach((fn) => fn(snap));
   }
 
@@ -268,21 +330,37 @@ class Player {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       const ctx = new AC();
-      const sectionGain = ctx.createGain();
-      sectionGain.gain.value = this.section === 'studio' ? ACTIVE_GAIN : AMBIENT_GAIN;
+
+      const busGain = ctx.createGain();
+      busGain.gain.value = ACTIVE_GAIN;
+
+      const masterAnalyser = ctx.createAnalyser();
+      masterAnalyser.fftSize = 256;
+      masterAnalyser.smoothingTimeConstant = 0.78;
+      masterAnalyser.minDecibels = -90;
+      masterAnalyser.maxDecibels = -10;
+
       const masterGain = ctx.createGain();
       masterGain.gain.value = 0;
-      sectionGain.connect(masterGain);
+
+      busGain.connect(masterAnalyser);
+      masterAnalyser.connect(masterGain);
       masterGain.connect(ctx.destination);
 
       const voiceGain = ctx.createGain();
-      voiceGain.gain.value = 0.44;
+      voiceGain.gain.value = 0.46;
       voiceGain.connect(ctx.destination);
 
+      const tickGain = ctx.createGain();
+      tickGain.gain.value = TICK_GAIN;
+      tickGain.connect(ctx.destination);
+
       this.ctx = ctx;
-      this.sectionGain = sectionGain;
+      this.busGain = busGain;
+      this.masterAnalyser = masterAnalyser;
       this.masterGain = masterGain;
       this.voiceGain = voiceGain;
+      this.tickGain = tickGain;
     }
     return this.ctx;
   }
@@ -292,22 +370,32 @@ class Player {
     const len = Math.floor(ctx.sampleRate * 0.4);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
+    let s = 0x51a7c319;
     for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      data[i] = ((s >>> 0) / 0xffffffff) * 2 - 1;
     }
     this.noiseBuffer = buf;
     return buf;
   }
 
+  /** Pre-warms Web Audio on first user gesture without auto-toggling playback behind explicit controls. */
   public armAutoUnlock() {
     if (this.gestureBound || typeof window === 'undefined') return;
     this.gestureBound = true;
-    const unlock = () => {
+    const warm = () => {
       if (this.muted || !this.armed) return;
-      void this.resume(false);
+      const ctx = this.ensureContext();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {
+          // Gesture may not satisfy autoplay on passive key events
+        });
+      }
     };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('keydown', unlock, { passive: true });
+    window.addEventListener('pointerdown', warm, { passive: true });
+    window.addEventListener('keydown', warm, { passive: true });
   }
 
   private async fetchBuffer(trackId: string, stem: 'master' | SeparatedStem): Promise<AudioBuffer | null> {
@@ -328,6 +416,10 @@ class Player {
         const decoded = await ctx.decodeAudioData(arr);
         this.bufferCache.set(key, decoded);
         this.peaksCache.set(key, computePeaks(decoded, PEAK_BARS));
+        this.peaksVersion++;
+        if (this.track?.id === trackId && stem === 'master') {
+          this.emit();
+        }
         return decoded;
       } catch {
         return null;
@@ -340,62 +432,32 @@ class Player {
     return promise;
   }
 
-  private computeDsp() {
-    const m = this.mixerState;
-    if (this.section !== 'studio') {
-      return {
-        trimGain: 1,
-        hpFreq: 45,
-        lpFreq: 720,
-        lpQ: 0.75,
-        bassDb: 0,
-        midDb: 0,
-        highDb: 0,
-        pan: 0,
-        drive: 0,
-        delayMix: 0,
-        delayTime: m.delayTime,
-      };
-    }
+  private computeDsp(): Dsp {
+    const cutoffNorm = clamp(this.mixerState.cutoff, 0, 1);
+    const mixerDrive = clamp(this.mixerState.drive, 0, 1);
 
-    let hpFreq = 22;
-    let lpFreq = m.fltOn ? m.filterHz : 20000;
-    let lpQ = m.fltOn ? m.filterQ : 0.7;
-    let bassDb = m.eqOn ? m.bassDb : 0;
-    let midDb = m.eqOn ? m.midDb : 0;
-    let highDb = m.eqOn ? m.highDb : 0;
-    let pan = m.pan;
-    let drive = m.drvOn ? m.drive : 0;
-    let delayMix = m.dlyOn ? m.delayMix : 0;
-    const trimGain = Math.pow(10, Math.max(-12, Math.min(6, m.trimDb)) / 20);
-
-    if (this.stage === 'vibe' && m.hum) {
-      hpFreq = 260;
-      lpFreq = Math.min(lpFreq, 1850);
-      lpQ = Math.max(lpQ, 1.5);
-    } else if (this.stage === 'generate' && this.mode === 'fast') {
-      lpFreq = Math.min(lpFreq, 9600);
-    }
+    const lpFreq = cutoffNorm >= 0.995 ? 20000 : 220 * Math.pow(20000 / 220, cutoffNorm);
+    const lpQ = 0.707 + (1 - cutoffNorm) * 3.6;
 
     return {
-      trimGain,
-      hpFreq,
-      lpFreq: Math.max(120, Math.min(20000, lpFreq)),
-      lpQ: Math.max(0.5, Math.min(10, lpQ)),
-      bassDb: Math.max(-12, Math.min(12, bassDb)),
-      midDb: Math.max(-12, Math.min(12, midDb)),
-      highDb: Math.max(-12, Math.min(12, highDb)),
-      pan: Math.max(-1, Math.min(1, pan)),
-      drive: Math.max(0, Math.min(1, drive)),
-      delayMix: Math.max(0, Math.min(0.65, delayMix)),
-      delayTime: Math.max(0.1, Math.min(0.5, m.delayTime)),
+      hpFreq: 20,
+      lpFreq: clamp(lpFreq, 180, 20000),
+      lpQ: clamp(lpQ, 0.5, 9),
+      drive: clamp(mixerDrive * 0.85, 0, 1),
     };
   }
 
+  private effectiveStemGain(stem: Stem): number {
+    if (this.solo !== null) return this.solo === stem ? 1 : 0;
+    return this.stemsMuted[stem] ? 0 : 1;
+  }
+
   private loopBounds(duration: number): { loopStart: number; loopEnd: number } {
-    if (!this.loopState || duration <= 0) return { loopStart: 0, loopEnd: duration };
-    const start = Math.max(0, Math.min(duration - 0.6, this.loopState.start * duration));
-    const end = Math.max(start + 0.6, Math.min(duration, this.loopState.end * duration));
+    if (!this.loopState.active || duration <= 0) {
+      return { loopStart: 0, loopEnd: duration };
+    }
+    const start = clamp(this.loopState.start * duration, 0, Math.max(0, duration - 0.5));
+    const end = clamp(this.loopState.end * duration, start + 0.5, duration);
     return { loopStart: start, loopEnd: end };
   }
 
@@ -404,7 +466,7 @@ class Player {
     if (!ctx) return;
     const now = ctx.currentTime;
     const dsp = this.computeDsp();
-    const tau = Math.max(0.025, durationS * 0.3);
+    const tau = Math.max(0.02, durationS * 0.3);
 
     deck.hp.frequency.cancelScheduledValues(now);
     deck.hp.frequency.setTargetAtTime(dsp.hpFreq, now, tau);
@@ -414,41 +476,20 @@ class Player {
     deck.lp.Q.cancelScheduledValues(now);
     deck.lp.Q.setTargetAtTime(dsp.lpQ, now, tau);
 
-    deck.lowShelf.gain.cancelScheduledValues(now);
-    deck.lowShelf.gain.setTargetAtTime(dsp.bassDb, now, tau);
-
-    deck.midPeak.gain.cancelScheduledValues(now);
-    deck.midPeak.gain.setTargetAtTime(dsp.midDb, now, tau);
-
-    deck.highShelf.gain.cancelScheduledValues(now);
-    deck.highShelf.gain.setTargetAtTime(dsp.highDb, now, tau);
-
-    deck.panner.pan.cancelScheduledValues(now);
-    deck.panner.pan.setTargetAtTime(dsp.pan, now, tau);
-
     deck.shaper.curve = makeDriveCurve(dsp.drive);
     deck.dryDrive.gain.cancelScheduledValues(now);
-    deck.dryDrive.gain.setTargetAtTime(1 - dsp.drive * 0.42, now, tau);
+    deck.dryDrive.gain.setTargetAtTime(1 - dsp.drive * 0.4, now, tau);
     deck.wetDrive.gain.cancelScheduledValues(now);
-    deck.wetDrive.gain.setTargetAtTime(dsp.drive * 0.68, now, tau);
-
-    deck.delay.delayTime.cancelScheduledValues(now);
-    deck.delay.delayTime.setTargetAtTime(dsp.delayTime, now, tau);
-    deck.delayWet.gain.cancelScheduledValues(now);
-    deck.delayWet.gain.setTargetAtTime(dsp.delayMix, now, tau);
-
-    deck.trim.gain.cancelScheduledValues(now);
-    deck.trim.gain.setTargetAtTime(dsp.trimGain, now, tau);
+    deck.wetDrive.gain.setTargetAtTime(dsp.drive * 0.65, now, tau);
   }
 
   private applyDeckStems(deck: Deck, durationS = FADE_PAUSE_S) {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const apply = this.section === 'studio';
-    for (const key of STEM_KEYS) {
+    for (const key of STEMS) {
       const g = deck.stemGains[key].gain;
-      const target = apply ? this.levelsState[key] : 1;
+      const target = this.effectiveStemGain(key);
       const cur = g.value;
       g.cancelScheduledValues(now);
       if (Math.abs(target - cur) < 0.005) {
@@ -470,25 +511,19 @@ class Player {
         src.stop();
         src.disconnect();
       } catch {
-        // ignore
+        // ignore stopped nodes
       }
     }
     const nodes: AudioNode[] = [
       deck.outGain,
       deck.hp,
-      deck.lowShelf,
-      deck.midPeak,
-      deck.highShelf,
       deck.lp,
       deck.shaper,
       deck.dryDrive,
       deck.wetDrive,
       deck.postDrive,
-      deck.delay,
-      deck.delayFb,
-      deck.delayWet,
-      deck.trim,
-      deck.panner,
+      ...STEMS.map((k) => deck.stemGains[k]),
+      ...STEMS.map((k) => deck.analysers[k]),
     ];
     for (const n of nodes) {
       try {
@@ -523,8 +558,8 @@ class Player {
     }, Math.ceil(fadeS * 1000) + 40);
   }
 
-  private getCachedBuffers(trackId: string): { master?: AudioBuffer; stems?: Record<StemKey, AudioBuffer> } | null {
-    const stemReady = STEM_KEYS.every((k) => this.bufferCache.has(`${trackId}:${STEM_ENDPOINT[k]}`));
+  private getCachedBuffers(trackId: string): { master?: AudioBuffer; stems?: Record<Stem, AudioBuffer> } | null {
+    const stemReady = STEMS.every((k) => this.bufferCache.has(`${trackId}:${STEM_ENDPOINT[k]}`));
     if (stemReady) {
       return {
         stems: {
@@ -542,11 +577,11 @@ class Player {
 
   private createDeck(
     trackId: string,
-    buffers: { master?: AudioBuffer; stems?: Record<StemKey, AudioBuffer> },
+    buffers: { master?: AudioBuffer; stems?: Record<Stem, AudioBuffer> },
     startOffset: number,
   ): Deck | null {
     const ctx = this.ctx;
-    const dest = this.sectionGain;
+    const dest = this.busGain;
     if (!ctx || !dest) return null;
 
     const dsp = this.computeDsp();
@@ -554,22 +589,6 @@ class Player {
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = dsp.hpFreq;
-
-    const lowShelf = ctx.createBiquadFilter();
-    lowShelf.type = 'lowshelf';
-    lowShelf.frequency.value = 160;
-    lowShelf.gain.value = dsp.bassDb;
-
-    const midPeak = ctx.createBiquadFilter();
-    midPeak.type = 'peaking';
-    midPeak.frequency.value = 1100;
-    midPeak.Q.value = 1.0;
-    midPeak.gain.value = dsp.midDb;
-
-    const highShelf = ctx.createBiquadFilter();
-    highShelf.type = 'highshelf';
-    highShelf.frequency.value = 4500;
-    highShelf.gain.value = dsp.highDb;
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
@@ -581,34 +600,18 @@ class Player {
     shaper.oversample = '2x';
 
     const dryDrive = ctx.createGain();
-    dryDrive.gain.value = 1 - dsp.drive * 0.42;
+    dryDrive.gain.value = 1 - dsp.drive * 0.4;
 
     const wetDrive = ctx.createGain();
-    wetDrive.gain.value = dsp.drive * 0.68;
+    wetDrive.gain.value = dsp.drive * 0.65;
 
     const postDrive = ctx.createGain();
     postDrive.gain.value = 1;
 
-    const delay = ctx.createDelay(1.0);
-    delay.delayTime.value = dsp.delayTime;
-    const delayFb = ctx.createGain();
-    delayFb.gain.value = 0.36;
-    const delayWet = ctx.createGain();
-    delayWet.gain.value = dsp.delayMix;
-
-    const trim = ctx.createGain();
-    trim.gain.value = dsp.trimGain;
-
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = dsp.pan;
-
     const outGain = ctx.createGain();
     outGain.gain.value = 0;
 
-    hp.connect(lowShelf);
-    lowShelf.connect(midPeak);
-    midPeak.connect(highShelf);
-    highShelf.connect(lp);
+    hp.connect(lp);
 
     lp.connect(dryDrive);
     dryDrive.connect(postDrive);
@@ -616,40 +619,33 @@ class Player {
     shaper.connect(wetDrive);
     wetDrive.connect(postDrive);
 
-    postDrive.connect(trim);
-    postDrive.connect(delay);
-    delay.connect(delayFb);
-    delayFb.connect(delay);
-    delay.connect(delayWet);
-    delayWet.connect(trim);
-
-    trim.connect(panner);
-    panner.connect(outGain);
+    postDrive.connect(outGain);
     outGain.connect(dest);
 
-    const stemGains = {} as Record<StemKey, GainNode>;
-    const analysers = {} as Record<StemKey, AnalyserNode>;
+    const stemGains = {} as Record<Stem, GainNode>;
+    const analysers = {} as Record<Stem, AnalyserNode>;
     const sources: AudioBufferSourceNode[] = [];
     const separated = Boolean(buffers.stems);
     const duration = buffers.stems
-      ? Math.min(...STEM_KEYS.map((k) => buffers.stems![k].duration))
-      : buffers.master?.duration ?? 16;
+      ? Math.min(...STEMS.map((k) => buffers.stems![k].duration))
+      : buffers.master?.duration ?? 18;
 
     const { loopStart, loopEnd } = this.loopBounds(duration);
     const safeOffset = duration > 0 ? ((startOffset % duration) + duration) % duration : 0;
-    const applyStems = this.section === 'studio';
-    const startAt = ctx.currentTime + 0.015;
+    const startAt = ctx.currentTime + 0.014;
+    const rate = this.targetRate;
 
     if (buffers.stems) {
-      for (const key of STEM_KEYS) {
+      for (const key of STEMS) {
         const src = ctx.createBufferSource();
         src.buffer = buffers.stems[key];
         src.loop = true;
         src.loopStart = loopStart;
         src.loopEnd = loopEnd;
+        src.playbackRate.value = rate;
 
         const gain = ctx.createGain();
-        gain.gain.value = applyStems ? this.levelsState[key] : 1;
+        gain.gain.value = this.effectiveStemGain(key);
 
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
@@ -670,22 +666,23 @@ class Player {
       src.loop = true;
       src.loopStart = loopStart;
       src.loopEnd = loopEnd;
+      src.playbackRate.value = rate;
 
-      const bandSpecs: Record<StemKey, { type: BiquadFilterType; freq: number; q: number }> = {
+      const bandSpecs: Record<Stem, { type: BiquadFilterType; freq: number; q: number }> = {
         bas: { type: 'lowpass', freq: 190, q: 0.75 },
         drm: { type: 'bandpass', freq: 520, q: 0.85 },
         voc: { type: 'bandpass', freq: 1900, q: 0.9 },
         syn: { type: 'highpass', freq: 4200, q: 0.75 },
       };
 
-      for (const key of STEM_KEYS) {
+      for (const key of STEMS) {
         const filt = ctx.createBiquadFilter();
         filt.type = bandSpecs[key].type;
         filt.frequency.value = bandSpecs[key].freq;
         filt.Q.value = bandSpecs[key].q;
 
         const gain = ctx.createGain();
-        gain.gain.value = applyStems ? this.levelsState[key] : 1;
+        gain.gain.value = this.effectiveStemGain(key);
 
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
@@ -709,8 +706,9 @@ class Player {
       trackId,
       separated,
       duration,
-      startedAt: startAt,
-      offsetAtStart: safeOffset,
+      rateChangedAt: startAt,
+      posAtRateChange: safeOffset,
+      rate,
       loopStart,
       loopEnd,
       sources,
@@ -718,19 +716,11 @@ class Player {
       analysers,
       outGain,
       hp,
-      lowShelf,
-      midPeak,
-      highShelf,
       lp,
       shaper,
       dryDrive,
       wetDrive,
       postDrive,
-      delay,
-      delayFb,
-      delayWet,
-      trim,
-      panner,
       stopTimer: null,
     };
   }
