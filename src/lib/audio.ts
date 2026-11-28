@@ -725,14 +725,19 @@ class Player {
     };
   }
 
+  private advanceOffset(deck: Deck, pos: number, delta: number): number {
+    if (deck.duration <= 0) return 0;
+    const next = pos + delta;
+    if (next < deck.loopEnd) return ((next % deck.duration) + deck.duration) % deck.duration;
+    const span = Math.max(0.2, deck.loopEnd - deck.loopStart);
+    return deck.loopStart + ((((next - deck.loopStart) % span) + span) % span);
+  }
+
   private currentOffset(): number {
     const deck = this.activeDeck;
-    if (!deck || !this.ctx || deck.duration <= 0) return 0;
-    const elapsed = Math.max(0, this.ctx.currentTime - deck.startedAt);
-    const pos = deck.offsetAtStart + elapsed;
-    if (pos < deck.loopEnd) return pos % deck.duration;
-    const span = Math.max(0.2, deck.loopEnd - deck.loopStart);
-    return deck.loopStart + ((pos - deck.loopStart) % span);
+    if (!deck || !this.ctx || deck.duration <= 0) return this.pausedOffset;
+    const elapsed = Math.max(0, this.ctx.currentTime - deck.rateChangedAt);
+    return this.advanceOffset(deck, deck.posAtRateChange, elapsed * deck.rate);
   }
 
   private mountDeck(next: Deck, xfadeS: number) {
@@ -748,73 +753,114 @@ class Player {
       inGain.setValueCurveAtTime(curveSin(0, 1), now, xfadeS);
       this.fadeOutAndDispose(prev, xfadeS);
     } else {
-      inGain.setValueCurveAtTime(curveSin(0.22, 1), now, FADE_IN_S);
+      inGain.setValueCurveAtTime(curveSin(0.2, 1), now, FADE_IN_S);
     }
 
     if (this.masterGain && !this.muted) {
       const mg = this.masterGain.gain;
       if (mg.value < 0.99) {
         mg.cancelScheduledValues(now);
-        mg.setValueCurveAtTime(curveSin(Math.max(0.22, mg.value), 1), now, FADE_IN_S);
+        mg.setValueCurveAtTime(curveSin(Math.max(0.2, mg.value), 1), now, FADE_IN_S);
       }
     }
     this.playing = true;
     this.emit();
   }
 
-  public async loadTrack(track: Track, manualSwitch = false) {
+  public async loadTrack(track: Track, autoPlay = false) {
     const isSame = this.track?.id === track.id;
+    const shouldPlay = autoPlay || (this.playing && !this.muted);
     this.track = track;
-    if (isSame && this.activeDeck?.trackId === track.id) return;
+    if (autoPlay) {
+      this.muted = false;
+      this.armed = true;
+    }
+
+    if (isSame && this.activeDeck?.trackId === track.id) {
+      if (autoPlay && !this.playing) {
+        await this.resume(true);
+      }
+      return;
+    }
+
+    if (isSame && this.loadingTrackId === track.id) {
+      if (autoPlay) {
+        this.pendingAutoPlay = true;
+        const ctx = this.ensureContext();
+        if (ctx && ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {
+            // Unlocked on explicit gesture
+          });
+        }
+      }
+      return;
+    }
 
     const token = ++this.switchToken;
+    this.loadingTrackId = track.id;
+    this.pendingAutoPlay = autoPlay;
+    this.pausedOffset = 0;
     this.loading = true;
     this.emit();
 
     const ctx = this.ensureContext();
     if (!ctx) {
       this.loading = false;
+      this.loadingTrackId = null;
+      this.pendingAutoPlay = false;
       this.emit();
       return;
     }
 
-    if (!this.muted && this.armed && ctx.state === 'suspended') {
+    if (shouldPlay && ctx.state === 'suspended') {
       try {
         await ctx.resume();
       } catch {
-        // Unlocked via armAutoUnlock
+        // Unlocked on explicit user gesture
       }
     }
 
     const masterBuf = await this.fetchBuffer(track.id, 'master');
     if (token !== this.switchToken) return;
     this.loading = false;
+    this.loadingTrackId = null;
+    const wantPlay = autoPlay || this.pendingAutoPlay || this.playing;
+    this.pendingAutoPlay = false;
 
-    if (masterBuf && ctx.state === 'running' && !this.muted) {
-      const deck = this.createDeck(track.id, { master: masterBuf }, 0);
+    const canPlayNow = wantPlay && !this.muted && ctx.state === 'running';
+    if (masterBuf && canPlayNow) {
+      const cached = this.getCachedBuffers(track.id) ?? { master: masterBuf };
+      const deck = this.createDeck(track.id, cached, 0);
       if (deck) {
-        this.mountDeck(deck, manualSwitch ? XFADE_MANUAL_S : XFADE_SECTION_S);
+        this.mountDeck(deck, XFADE_MANUAL_S);
       }
     } else {
+      if (this.activeDeck && this.activeDeck.trackId !== track.id) {
+        this.fadeOutAndDispose(this.activeDeck, FADE_PAUSE_S);
+        this.activeDeck = null;
+      }
       this.emit();
     }
 
+    // Stage 2: Progressive true 4-stem upgrade
     if (track.stems.length === 4) {
-      const decoded = await Promise.all(STEM_KEYS.map((k) => this.fetchBuffer(track.id, STEM_ENDPOINT[k])));
+      const decoded = await Promise.all(STEMS.map((k) => this.fetchBuffer(track.id, STEM_ENDPOINT[k])));
       if (token !== this.switchToken) return;
       if (decoded.every(Boolean)) {
-        const stemBuffers = {
+        const stemBuffers: Record<Stem, AudioBuffer> = {
           voc: decoded[0]!,
           drm: decoded[1]!,
           bas: decoded[2]!,
           syn: decoded[3]!,
         };
-        if (ctx.state === 'running' && !this.muted) {
-          const offset = this.activeDeck?.trackId === track.id ? this.currentOffset() : 0;
+        if (this.playing && !this.muted && ctx.state === 'running' && this.activeDeck && !this.activeDeck.separated) {
+          const offset = this.activeDeck.trackId === track.id ? this.currentOffset() : 0;
           const stemDeck = this.createDeck(track.id, { stems: stemBuffers }, offset);
           if (stemDeck) {
-            this.mountDeck(stemDeck, XFADE_MANUAL_S);
+            this.mountDeck(stemDeck, XFADE_UPGRADE_S);
           }
+        } else {
+          this.emit();
         }
       }
     }
