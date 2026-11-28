@@ -1174,7 +1174,6 @@ class Player {
     }
   }
 
-  /** Clean poly-synth note for interactive Keys & Strudel Code. */
   public triggerNote(midi: number, velocity = 0.78, durS = 0.28) {
     const ctx = this.ensureContext();
     const out = this.voiceGain;
@@ -1196,15 +1195,15 @@ class Player {
 
     const flt = ctx.createBiquadFilter();
     flt.type = 'lowpass';
-    const baseCut = this.mixerState.fltOn ? Math.min(3600, this.mixerState.filterHz) : 3400;
-    flt.frequency.setValueAtTime(Math.max(420, baseCut), now);
-    flt.frequency.exponentialRampToValueAtTime(Math.max(260, baseCut * 0.35), now + durS);
-    flt.Q.value = 2.2;
+    const baseCut = 480 + this.mixerState.cutoff * 3100;
+    flt.frequency.setValueAtTime(baseCut, now);
+    flt.frequency.exponentialRampToValueAtTime(Math.max(260, baseCut * 0.34), now + durS);
+    flt.Q.value = 2.4;
 
     const env = ctx.createGain();
-    const amp = Math.max(0.08, Math.min(0.45, velocity * 0.34));
+    const amp = clamp(velocity * 0.32, 0.06, 0.4);
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(amp, now + 0.008);
+    env.gain.linearRampToValueAtTime(amp, now + 0.007);
     env.gain.exponentialRampToValueAtTime(0.0001, now + durS + 0.06);
 
     oscA.connect(flt);
@@ -1218,8 +1217,75 @@ class Player {
     oscB.stop(now + durS + 0.08);
   }
 
-  /** Crisp 5-voice synthesized drum generator for interactive Drum Matrix & Strudel Code. */
-  public triggerDrum(voice: Drum, accent = 0.85) {
+  /** Four dry 15-55ms procedural mechanical hardware clicks (-18 dB below music, silent when muted). */
+  public playTick(kind: Tick) {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    const out = this.tickGain;
+    if (!ctx || !out) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {
+        // ignore if called outside user activation
+      });
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const pitch = TICK_PITCH[this.tickVariant++ & 3];
+    const noise = this.ensureNoiseBuffer(ctx);
+
+    const fireClick = (offsetS: number, freqHz: number, q: number, durS: number, amp: number) => {
+      const t = now + offsetS;
+      const src = ctx.createBufferSource();
+      src.buffer = noise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = freqHz * pitch;
+      bp.Q.value = q;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(amp, t + 0.002);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + durS);
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(out);
+      src.start(t);
+      src.stop(t + durS + 0.006);
+    };
+
+    if (kind === 'tap') {
+      fireClick(0, 2800, 2.4, 0.016, 0.72);
+      return;
+    }
+
+    if (kind === 'switch') {
+      fireClick(0, 1950, 2.0, 0.014, 0.65);
+      fireClick(0.01, 3400, 2.6, 0.016, 0.8);
+      return;
+    }
+
+    if (kind === 'skip') {
+      fireClick(0, 1600, 1.9, 0.018, 0.72);
+      fireClick(0.016, 3100, 2.8, 0.02, 0.6);
+      return;
+    }
+
+    fireClick(0, 2400, 2.2, 0.02, 0.78);
+    const body = ctx.createOscillator();
+    const bEnv = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(240 * pitch, now);
+    body.frequency.exponentialRampToValueAtTime(92 * pitch, now + 0.036);
+    bEnv.gain.setValueAtTime(0.55, now);
+    bEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.044);
+    body.connect(bEnv);
+    bEnv.connect(out);
+    body.start(now);
+    body.stop(now + 0.052);
+  }
+
+  /** Real procedural Web Audio 4-voice drum & synth hit generator. */
+  public triggerDrum(drum: Drum, accent = 0.86) {
     const ctx = this.ensureContext();
     const out = this.voiceGain;
     if (!ctx || !out) return;
@@ -1228,33 +1294,45 @@ class Player {
     }
 
     const now = ctx.currentTime;
-    const gain = Math.max(0.15, Math.min(1, accent));
+    const gain = clamp(accent, 0.15, 1);
 
-    if (voice === 'kick') {
+    if (drum === 'kick') {
       const osc = ctx.createOscillator();
       const env = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(148, now);
+      osc.frequency.setValueAtTime(152, now);
       osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
-      env.gain.setValueAtTime(0.8 * gain, now);
-      env.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      env.gain.setValueAtTime(0.84 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
       osc.connect(env);
       env.connect(out);
       osc.start(now);
-      osc.stop(now + 0.22);
+      osc.stop(now + 0.24);
+
+      const click = ctx.createOscillator();
+      const cEnv = ctx.createGain();
+      click.type = 'triangle';
+      click.frequency.setValueAtTime(2200, now);
+      click.frequency.exponentialRampToValueAtTime(320, now + 0.012);
+      cEnv.gain.setValueAtTime(0.26 * gain, now);
+      cEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.016);
+      click.connect(cEnv);
+      cEnv.connect(out);
+      click.start(now);
+      click.stop(now + 0.02);
       return;
     }
 
-    if (voice === 'snare') {
+    if (drum === 'snare') {
       const src = ctx.createBufferSource();
       src.buffer = this.ensureNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1850;
-      bp.Q.value = 0.8;
+      bp.frequency.value = 1900;
+      bp.Q.value = 0.85;
       const env = ctx.createGain();
-      env.gain.setValueAtTime(0.48 * gain, now);
-      env.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      env.gain.setValueAtTime(0.5 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.145);
       src.connect(bp);
       bp.connect(env);
       env.connect(out);
@@ -1264,10 +1342,10 @@ class Player {
       const body = ctx.createOscillator();
       const bEnv = ctx.createGain();
       body.type = 'triangle';
-      body.frequency.setValueAtTime(210, now);
-      body.frequency.exponentialRampToValueAtTime(120, now + 0.07);
-      bEnv.gain.setValueAtTime(0.32 * gain, now);
-      bEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      body.frequency.setValueAtTime(215, now);
+      body.frequency.exponentialRampToValueAtTime(118, now + 0.075);
+      bEnv.gain.setValueAtTime(0.34 * gain, now);
+      bEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
       body.connect(bEnv);
       bEnv.connect(out);
       body.start(now);
@@ -1275,57 +1353,26 @@ class Player {
       return;
     }
 
-    if (voice === 'clap') {
-      const noise = this.ensureNoiseBuffer(ctx);
-      for (let i = 0; i < 3; i++) {
-        const t = now + i * 0.011;
-        const src = ctx.createBufferSource();
-        src.buffer = noise;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.value = 1350;
-        bp.Q.value = 1.1;
-        const env = ctx.createGain();
-        env.gain.setValueAtTime(0.36 * gain, t);
-        env.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-        src.connect(bp);
-        bp.connect(env);
-        env.connect(out);
-        src.start(t);
-        src.stop(t + 0.1);
-      }
-      return;
-    }
-
-    if (voice === 'hat') {
+    if (drum === 'hat') {
       const src = ctx.createBufferSource();
       src.buffer = this.ensureNoiseBuffer(ctx);
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = 7400;
+      hp.frequency.value = 7600;
       const env = ctx.createGain();
-      env.gain.setValueAtTime(0.28 * gain, now);
-      env.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      env.gain.setValueAtTime(0.3 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
       src.connect(hp);
       hp.connect(env);
       env.connect(out);
       src.start(now);
-      src.stop(now + 0.065);
+      src.stop(now + 0.068);
       return;
     }
 
-    // perc
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(290, now + 0.08);
-    env.gain.setValueAtTime(0.38 * gain, now);
-    env.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-    osc.connect(env);
-    env.connect(out);
-    osc.start(now);
-    osc.stop(now + 0.11);
+    this.triggerNote(60, gain * 0.88, 0.24);
+    this.triggerNote(67, gain * 0.62, 0.22);
+    this.triggerNote(74, gain * 0.5, 0.2);
   }
 
   public dispose() {
