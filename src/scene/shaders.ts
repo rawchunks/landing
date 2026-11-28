@@ -459,3 +459,314 @@ void main() {
   fragColor = vec4(col, uAlpha);
 }
 `;
+
+/* ============================================================================
+   2. BLUEPRINT — Block 2 CREATE: 3D Architectural Song Blueprint Prism
+   Machined obsidian/glass structural blocks ([INTRO][VERSE][CHORUS][DROP][OUTRO])
+   with fwidth-antialiased hairline edges, live active-section/focus HDR edge scan,
+   and harmonic vocal contour shimmer.
+   ============================================================================ */
+
+export const BLUEPRINT_VERT = /* glsl */ `
+out vec2 vUv;
+out vec3 vLocalPos;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+
+void main() {
+  vUv = uv;
+  vLocalPos = position;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const BLUEPRINT_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform float uTime;
+uniform float uSection;    // 0..4 structural block index
+uniform float uActive;     // [0..1] active playback step or selected layer highlight
+uniform float uFocus;      // 0=Songwriter, 1=Lyrics, 2=Voices, 3=Render
+uniform float uPulse;      // [0..1] decaying tab-switch scan impulse
+uniform vec3  uAccent;     // primary HDR accent (#00ff41 / #00ccff / #ff00a0 / #ffaa00)
+uniform float uLive;       // [0..1] honest audio gate
+uniform float uEnergy;     // [0..1] live RMS energy
+uniform float uAlpha;
+
+in vec2 vUv;
+in vec3 vLocalPos;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+
+out vec4 fragColor;
+
+void main() {
+  vec3 N = normalize(vWorldNormal + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+  float noV = max(dot(N, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 3.4);
+
+  // Machined dark obsidian glass body with razor studio strip reflection (negative-fill)
+  vec3 lKey = normalize(vec3(0.45, 0.82, 0.36));
+  vec3 lRim = normalize(vec3(-0.78, 0.34, -0.52));
+  float ndl = max(dot(N, lKey), 0.0);
+  float specKey = pow(max(dot(N, normalize(lKey + V)), 1e-6), 110.0);
+  float specRim = pow(max(dot(N, normalize(lRim + V)), 1e-6), 44.0);
+
+  vec3 R = reflect(-V, N);
+  float trough = 1.0 - 0.88 * smoothstep(0.18, 0.72, dot(R, normalize(vec3(0.0, 0.08, 1.0))));
+  float strip = smoothstep(0.08, 0.012, abs(R.y - 0.58 - 0.18 * R.x));
+
+  // Brushed architectural micro-texture
+  float grain = (vnoise(vUv * vec2(84.0, 14.0)) - 0.5) * 0.008;
+  vec3 col = vec3(0.009, 0.012, 0.016) * (0.42 + 0.58 * ndl) + grain;
+  col += vec3(0.55, 0.65, 0.72) * strip * trough * 0.24;
+  col += vec3(0.92, 0.96, 1.0) * specKey * 0.85 * (0.35 + 0.65 * trough);
+  col += uAccent * specRim * 0.35;
+
+  // fwidth-antialiased architectural hairline perimeter edges on every face
+  float edgeX = min(vUv.x, 1.0 - vUv.x);
+  float edgeY = min(vUv.y, 1.0 - vUv.y);
+  float edgeD = min(edgeX, edgeY);
+  float fwE = max(fwidth(edgeD), 0.004);
+  float borderLine = 1.0 - smoothstep(0.016, 0.016 + fwE * 1.6, edgeD);
+
+  // Precision blueprint lyric/bar measurement ticks along vertical axis (aaPulse)
+  float barGrid = aaPulse(vUv.y * 8.0, 0.07, max(fwidth(vUv.y * 8.0), 0.01));
+  float subTick = aaPulse(vUv.x * 16.0, 0.08, max(fwidth(vUv.x * 16.0), 0.01));
+  float tickMask = barGrid * smoothstep(0.18, 0.04, edgeX) + subTick * smoothstep(0.14, 0.03, edgeY) * 0.4;
+
+  // Live active-section & createFocus scan sweep
+  float act = clamp(uActive, 0.0, 1.0);
+  float pulse = clamp(uPulse, 0.0, 1.0);
+  float scanPos = fract(uTime * 0.42 + uSection * 0.19);
+  float scanBand = exp(-sq((vUv.y - scanPos) / 0.055)) * (0.25 + 0.95 * act + 1.15 * pulse);
+
+  // Subtle vocal harmonic contour ribbon shimmer (boosted when VOICES focus or live audio)
+  float voiceMode = 1.0 - smoothstep(0.0, 0.65, abs(uFocus - 2.0));
+  float live = clamp(uLive, 0.0, 1.0);
+  float contourY = 0.5 + 0.24 * sin(vUv.x * 12.566 + uTime * 2.2 + uSection * 1.4) * (0.35 + 0.65 * live + 0.45 * voiceMode);
+  float contourLine = exp(-sq((vUv.y - contourY) / 0.032)) * (0.14 + 0.72 * voiceMode + 0.55 * uEnergy * live);
+
+  // Focus-shifted accent blend: Songwriter=Acid, Lyrics=Cyan, Voices=Magenta, Render=Amber/Acid
+  vec3 cCyan = vec3(0.0, 0.85, 1.0);
+  vec3 cMag  = vec3(1.0, 0.0, 0.65);
+  vec3 contourCol = mix(cCyan, cMag, voiceMode * 0.65);
+
+  // HDR edge rim + architectural grid + scan beam (> 1.0 blooms selectively under AgX)
+  float edgeGain = 0.42 + 1.25 * act + 0.95 * pulse;
+  col += uAccent * borderLine * edgeGain;
+  col += uAccent * tickMask * (0.16 + 0.34 * act);
+  col += uAccent * scanBand * (0.32 + 0.65 * fres);
+  col += contourCol * contourLine * (0.45 + 0.55 * act);
+  col += uAccent * fres * (0.18 + 0.48 * act + 0.35 * uEnergy * live);
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
+
+/* ============================================================================
+   3. STORYBOARD — Block 5 DIRECT: 3D Beat-Locked Video Studio Cinema Plates
+   5 angled 16:9 cinema glass frames showing live CORS cover art (unique framing
+   crop per shot), rule-of-thirds guides, beat timecode bar, kinetic lyric line,
+   and real cut-style visual choreography (0=Hard Cut, 1=Whip Pan, 2=Zoom Punch).
+   Strictly WCAG 2.3.1 safe (zero harsh full-frame flashing).
+   ============================================================================ */
+
+export const STORYBOARD_VERT = /* glsl */ `
+out vec2 vUv;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const STORYBOARD_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform sampler2D uCoverTex;
+uniform float uHasCover;
+uniform sampler2D uVideoTex;
+uniform float uHasVideo;
+uniform float uFrameIndex; // 0..4 shot index (distinct cinema crop per plate)
+uniform float uActive;     // [0..1] active shot emphasis
+uniform int   uCutStyle;   // 0=cut, 1=whip, 2=punch
+uniform float uCutPulse;   // [0..1] decaying transition impulse
+uniform float uBeatPhase;  // [0..1) bar/beat progress
+uniform float uSubKick;    // [0..1] live kick energy
+uniform float uLive;       // [0..1] honest audio gate
+uniform float uTime;
+uniform float uAlpha;
+
+in vec2 vUv;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+
+out vec4 fragColor;
+
+// Exact IEC 61966-2-1 sRGB -> linear decode for WebGL2 HTMLVideoElement VideoTexture
+vec3 srgbToLinear(vec3 c) {
+  vec3 lo = c / 12.92;
+  vec3 hi = pow(max((c + 0.055) / 1.055, vec3(1e-6)), vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), c));
+}
+
+vec3 sampleSlate(vec2 uv, float shotIdx, float live, float kick, float t) {
+  // Procedural dark cinema slate when track cover art is still loading
+  vec2 p = (uv - 0.5) * vec2(1.777, 1.0);
+  float r = length(p - vec2((shotIdx - 2.0) * 0.14, 0.0));
+  float ring = exp(-sq((r - 0.28 - 0.04 * sin(t + shotIdx)) / 0.012));
+  float hexD = hexEdgeDist(uv * vec2(14.0, 8.0) + vec2(shotIdx * 1.7, 0.0));
+  float hexL = 1.0 - smoothstep(0.018, 0.032, hexD);
+  float waveY = 0.5 + 0.16 * sin(uv.x * 16.0 + shotIdx * 1.3 + t * 2.0) * (0.25 + 0.75 * live);
+  float waveL = exp(-sq((uv.y - waveY) / 0.018));
+
+  vec3 col = vec3(0.012, 0.016, 0.022);
+  col += vec3(0.015, 0.055, 0.040) * hexL;
+  col += vec3(0.0, 0.55, 0.72) * ring * (0.45 + 0.45 * kick * live);
+  col += vec3(0.0, 0.95, 0.30) * waveL * (0.35 + 0.65 * live);
+  return col;
+}
+
+vec3 sampleShot(vec2 uv, float shotIdx, float act, float live, float kick, float t) {
+  if (uHasVideo > 0.5) {
+    // Active hero plate shows full unobstructed 16:9 music video; flanking plates show
+    // distinct subtle framing crops of the live stream for storyboard context
+    if (act > 0.5) {
+      return srgbToLinear(texture(uVideoTex, clamp(uv, vec2(0.002), vec2(0.998))).rgb);
+    }
+    float zoom = 0.84;
+    vec2 pan = vec2((shotIdx - 2.0) * 0.045, (mod(shotIdx, 2.0) - 0.5) * 0.04);
+    vec2 vidUv = clamp((uv - 0.5) * zoom + 0.5 + pan, vec2(0.005), vec2(0.995));
+    return srgbToLinear(texture(uVideoTex, vidUv).rgb);
+  }
+  if (uHasCover > 0.5) {
+    // 5 distinct cinema camera crops across the live track cover art
+    float zoom = 1.0;
+    vec2 pan = vec2(0.0);
+    if (shotIdx < 0.5) {
+      zoom = 1.00; pan = vec2(0.00, 0.00);
+    } else if (shotIdx < 1.5) {
+      zoom = 0.78; pan = vec2(-0.07, 0.05);
+    } else if (shotIdx < 2.5) {
+      zoom = 0.86; pan = vec2(0.04, -0.02);
+    } else if (shotIdx < 3.5) {
+      zoom = 0.72; pan = vec2(0.08, 0.06);
+    } else {
+      zoom = 0.92; pan = vec2(0.00, -0.04);
+    }
+    vec2 covUv = clamp((uv - 0.5) * zoom + 0.5 + pan, vec2(0.01), vec2(0.99));
+    return texture(uCoverTex, covUv).rgb;
+  }
+  return sampleSlate(uv, shotIdx, live, kick, t);
+}
+
+void main() {
+  vec3 N = normalize(vWorldNormal + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+  float noV = max(dot(N, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 3.4);
+
+  float act = clamp(uActive, 0.0, 1.0);
+  float live = clamp(uLive, 0.0, 1.0);
+  float pulse = clamp(uCutPulse, 0.0, 1.0);
+  float kick = clamp(uSubKick, 0.0, 1.0);
+  float hasVid = step(0.5, uHasVideo);
+  float isHeroVid = hasVid * step(0.5, act);
+
+  vec2 uv = vUv;
+
+  // Cut Style 2 — ZOOM PUNCH: rhythmic centered optical zoom + subtle corner vignette
+  float punchEnv = 0.0;
+  if (uCutStyle == 2) {
+    punchEnv = clamp(pulse * 0.92 + kick * live * 0.42 * act, 0.0, 1.0);
+    float scale = 1.0 - 0.13 * punchEnv;
+    uv = (uv - 0.5) * scale + 0.5;
+  }
+
+  // Sample cinema shot — Cut Style 1 (WHIP PAN) adds directional RGB smear strictly during uCutPulse > 0!
+  vec3 shotCol;
+  if (uCutStyle == 1 && pulse > 0.002) {
+    float whipAmt = clamp(pulse * 0.055, 0.0, 0.055);
+    vec3 sL = sampleShot(vec2(clamp(uv.x - whipAmt, 0.0, 1.0), uv.y), uFrameIndex, act, live, kick, uTime);
+    vec3 sC = sampleShot(uv, uFrameIndex, act, live, kick, uTime);
+    vec3 sR = sampleShot(vec2(clamp(uv.x + whipAmt, 0.0, 1.0), uv.y), uFrameIndex, act, live, kick, uTime);
+    shotCol = vec3(sL.r * 0.55 + sC.r * 0.45, sC.g, sR.b * 0.55 + sC.b * 0.45);
+  } else {
+    shotCol = sampleShot(uv, uFrameIndex, act, live, kick, uTime);
+  }
+
+  // Full-fidelity true linear color on active video plate; dimmed 0.42 storyboard framing on flanks (Rule 04)
+  float grade = hasVid > 0.5 ? mix(0.42, 1.06, act) : mix(0.30, 0.90, act);
+  vec3 col = shotCol * grade;
+
+  // Keep hero video full-frame 16:9 unobstructed; keep subtle cinema matte on cover/flanks
+  if (isHeroVid < 0.5) {
+    float matteBar = smoothstep(0.075, 0.088, vUv.y) * smoothstep(0.075, 0.088, 1.0 - vUv.y);
+    col *= mix(0.22, 1.0, matteBar);
+  }
+  if (punchEnv > 0.01) {
+    float r2 = dot((vUv - 0.5) * 2.0, (vUv - 0.5) * 2.0);
+    col *= 1.0 - punchEnv * 0.30 * smoothstep(0.45, 1.38, r2);
+  }
+
+  // Razor-thin corner viewfinder L-brackets on active video (leaves center footage 100% pure!)
+  vec2 cDist = min(vUv, 1.0 - vUv);
+  float fwV = max(fwidth(cDist.x), 0.002);
+  float armH = (1.0 - smoothstep(0.003, 0.003 + fwV * 1.4, abs(cDist.y - 0.042)))
+             * step(0.032, cDist.x) * step(cDist.x, 0.088);
+  float armV = (1.0 - smoothstep(0.003, 0.003 + fwV * 1.4, abs(cDist.x - 0.032)))
+             * step(0.042, cDist.y) * step(cDist.y, 0.125);
+  float brackets = clamp(armH + armV, 0.0, 1.0);
+  col += vec3(0.85, 0.96, 0.92) * brackets * (0.28 + 0.52 * act);
+
+  // Subtle rule-of-thirds ticks on non-video cover/flank plates only
+  if (isHeroVid < 0.5) {
+    float tX = min(abs(vUv.x - 0.3333), abs(vUv.x - 0.6667));
+    float tY = min(abs(vUv.y - 0.3333), abs(vUv.y - 0.6667));
+    float fwX = max(fwidth(tX), 0.003);
+    float fwY = max(fwidth(tY), 0.003);
+    float crossH = (1.0 - smoothstep(0.002, 0.002 + fwY * 1.4, tY)) * smoothstep(0.034, 0.004, tX);
+    float crossV = (1.0 - smoothstep(0.002, 0.002 + fwX * 1.4, tX)) * smoothstep(0.052, 0.004, tY);
+    col += vec3(0.52, 0.68, 0.62) * clamp(crossH + crossV, 0.0, 1.0) * (0.12 + 0.28 * act);
+  }
+
+  // Subtle razor-thin bottom progress bar along lower edge
+  float barBand = smoothstep(0.012, 0.003, abs(vUv.y - 0.022));
+  float barFill = step(vUv.x, clamp(uBeatPhase, 0.01, 1.0));
+  col = mix(col, mix(vec3(0.06, 0.08, 0.09), vec3(0.0, 1.15, 0.34), barFill), barBand * (0.35 + 0.55 * act));
+
+  // Machined cinema plate edge bevel & active cut-style HDR border
+  float edgeD = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+  float fwEdge = max(fwidth(edgeD), 0.003);
+  float rimLine = 1.0 - smoothstep(0.010, 0.010 + fwEdge * 1.6, edgeD);
+
+  vec3 cAcid = vec3(0.0, 1.55, 0.40);
+  vec3 cCyan = vec3(0.0, 1.20, 1.55);
+  vec3 cMag  = vec3(1.50, 0.06, 0.94);
+  vec3 rimCol = uCutStyle == 1 ? cCyan : (uCutStyle == 2 ? cMag : cAcid);
+
+  // Hard-cut style flashes crisp frame edge strictly during transition (WCAG 2.3.1 safe)
+  float cutEdgeBoost = uCutStyle == 0 ? (0.40 + 1.05 * pulse) : (0.35 + 0.70 * pulse);
+  col += rimCol * rimLine * (0.20 + 0.85 * act * cutEdgeBoost);
+
+  // Subtle studio glass sheen (reduced on active video so footage stays crisp & pure)
+  vec3 lKey = normalize(vec3(0.42, 0.80, 0.42));
+  float spec = pow(max(dot(N, normalize(lKey + V)), 1e-6), 96.0);
+  col += vec3(0.72, 0.84, 0.92) * spec * mix(0.22, 0.07, isHeroVid);
+  col += rimCol * fres * mix(0.24, 0.10, isHeroVid) * act;
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
