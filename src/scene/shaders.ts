@@ -1174,3 +1174,199 @@ void main() {
   fragColor = vec4(col, uAlpha);
 }
 `;
+
+/* ============================================================================
+   7. BENCH — Block 4 Optical Floor + Hex Conduit + 64 Ticks + GPU Caustics
+   Distilled from vfx_animated/07 + electronics/02 + interfaces/receiver
+   ============================================================================ */
+
+export const BENCH_VERT = /* glsl */ `
+out vec2 vUv;
+out vec3 vWorldPos;
+
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const BENCH_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform sampler2D uCausticTex;
+uniform float uTime;
+uniform float uPlayhead;
+uniform float uLoopStart;
+uniform float uLoopEnd;
+uniform float uLoopActive;
+uniform float uSubKick;
+uniform float uTransient;
+uniform float uLive;
+uniform float uDrive;
+uniform float uHoverRatio;
+uniform vec4  uPadPulse;
+uniform float uAlpha;
+
+in vec2 vUv;
+in vec3 vWorldPos;
+
+out vec4 fragColor;
+
+void main() {
+  // Full-deck brushed obsidian coverage over benchSlab (eliminates mid-grey PMREM bleed!)
+  // Crisp chamfer border feather strictly on outermost 3% edge
+  float edgeX = min(vUv.x, 1.0 - vUv.x);
+  float edgeY = min(vUv.y, 1.0 - vUv.y);
+  float edgeFade = smoothstep(0.0, 0.025, min(edgeX, edgeY));
+  if (edgeFade <= 0.002) discard;
+
+  // Deep brushed anodized obsidian carbon base (~0.012-0.028 linear) fusing with #000000 void
+  float brush = (vnoise(vec2(vUv.x * 140.0, vUv.y * 8.0)) - 0.5) * 0.006;
+  float centerVig = 1.0 - smoothstep(0.35, 1.15, length((vUv - 0.5) * vec2(1.4, 1.9)));
+  vec3 col = vec3(0.006, 0.008, 0.011) + vec3(0.010, 0.013, 0.016) * centerVig + brush;
+
+  // Crisp fwidth-AA anodized hex conduit grid (vfx_animated/07)
+  float hexD = hexEdgeDist(vUv * vec2(22.0, 11.0));
+  float fwH = max(fwidth(hexD), 0.002);
+  float hexLine = 1.0 - smoothstep(0.018, 0.018 + fwH * 1.4, hexD);
+  col += vec3(0.014, 0.085, 0.048) * hexLine * (0.45 + 0.55 * centerVig);
+
+  // Subtle machined hairline border around the optical bench deck
+  float rimBorder = (1.0 - smoothstep(0.006, 0.018, min(edgeX, edgeY))) * edgeFade;
+  col += vec3(0.04, 0.14, 0.09) * rimBorder;
+
+  // 64-bar precision ruler ticks along bench centerline (electronics/02 aaPulse)
+  float tickPhase = vUv.x * 64.0;
+  float fwT = max(fwidth(tickPhase), 0.01);
+  float tick = aaPulse(tickPhase, 0.16, fwT);
+  float majorTick = aaPulse(vUv.x * 8.0, 0.08, max(fwidth(vUv.x * 8.0), 0.01));
+  float rulerBand = smoothstep(0.06, 0.02, abs(abs(vUv.y - 0.5) - 0.24));
+  col += vec3(0.05, 0.28, 0.14) * tick * rulerBand;
+  col += vec3(0.08, 0.52, 0.26) * majorTick * rulerBand;
+
+  // VFD Cyan active loop zone illumination
+  if (uLoopActive > 0.5) {
+    float lo = min(uLoopStart, uLoopEnd);
+    float hi = max(uLoopStart, uLoopEnd);
+    float inZone = step(lo, vUv.x) * step(vUv.x, hi) * smoothstep(0.32, 0.20, abs(vUv.y - 0.5));
+    float boundEdge = smoothstep(0.010, 0.002, abs(vUv.x - lo)) + smoothstep(0.010, 0.002, abs(vUv.x - hi));
+    col += vec3(0.0, 0.18, 0.26) * inZone;
+    col += vec3(0.0, 1.30, 1.65) * boundEdge * smoothstep(0.34, 0.12, abs(vUv.y - 0.5));
+  }
+
+  // Hover ratio vertical hairline
+  if (uHoverRatio >= 0.0) {
+    float hov = smoothstep(0.008, 0.001, abs(vUv.x - uHoverRatio)) * smoothstep(0.35, 0.15, abs(vUv.y - 0.5));
+    col += vec3(0.0, 0.65, 0.85) * hov;
+  }
+
+  // Playhead laser line + expanding EMP shockwave on kick/pads
+  float live = clamp(uLive, 0.0, 1.0);
+  float dPlay = abs(vUv.x - uPlayhead);
+  float playBeam = exp(-sq(dPlay / 0.010)) * smoothstep(0.38, 0.10, abs(vUv.y - 0.5));
+  col += mix(vec3(0.0, 1.50, 0.42), vec3(1.65, 0.18, 0.92), uDrive * 0.6) * playBeam * (0.50 + 1.05 * live);
+
+  float padMax = max(max(uPadPulse.x, uPadPulse.y), max(uPadPulse.z, uPadPulse.w));
+  float empR = length((vUv - vec2(uPlayhead, 0.5)) * vec2(1.8, 1.0));
+  float waveFront = fract(uTime * 1.4);
+  float empRing = exp(-sq((empR - waveFront * 0.85) / 0.045)) * (1.0 - waveFront);
+  col += vec3(0.0, 1.05, 0.42) * empRing * (uSubKick * live * 0.85 + padMax * 1.15) * (0.4 + 0.6 * hexLine);
+
+  // Sample real dynamic RGB GPU floor caustics (256x256 RGBA16F splat buffer!)
+  vec3 caustic = texture(uCausticTex, vUv).rgb;
+  col += caustic * (1.15 + 0.95 * live + 0.85 * padMax);
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, edgeFade * uAlpha);
+}
+`;
+
+/* ============================================================================
+   8. CAUSTIC — Block 4 GPU GL_POINTS Stratified RGB Photon Splat (< 0.5 ms)
+   Distilled directly from interfaces/examples/receiver.{vert,frag}.glsl
+   ============================================================================ */
+
+export const CAUSTIC_VERT = /* glsl */ `
+uniform int       uGrid;       // N (64 mobile / 128 desktop)
+uniform float     uMapSize;    // 256.0
+uniform sampler2D uPeaksTex;   // 64x1 RedFormat UnsignedByteType bar heights
+uniform float     uPlayhead;
+uniform float     uSubKick;
+uniform float     uCentroid;
+uniform float     uLive;
+uniform vec4      uPadPulse;
+uniform float     uTime;
+
+out vec3 vPacket;
+
+void main() {
+  int grid = max(uGrid, 1);
+  int ix = gl_VertexID % grid;
+  int iy = gl_VertexID / grid;
+
+  // Stratified photon grid over bar footprint u,v in [0, 1]
+  vec2 uv = (vec2(float(ix), float(iy)) + 0.5) / float(grid);
+
+  // Stratified 3-band dispersive RGB wavelength selection (1 draw call for RGB caustics!)
+  int band = (ix + 2 * iy) % 3;
+  vec3 energy = vec3(0.0);
+  float ior = 1.522;
+  if (band == 0) {
+    energy = vec3(2.8, 0.35, 0.65); // Hot Magenta-Red dispersion
+    ior = 1.510;
+  } else if (band == 1) {
+    energy = vec3(0.15, 3.0, 0.85); // Acid Green dispersion
+    ior = 1.522;
+  } else {
+    energy = vec3(0.10, 1.65, 2.9); // VFD Cyan dispersion
+    ior = 1.541;
+  }
+
+  // Sample bar height & finite gradient from 64x1 peaks texture
+  float hC = texture(uPeaksTex, vec2(uv.x, 0.5)).r;
+  float hR = texture(uPeaksTex, vec2(min(uv.x + 1.0 / 64.0, 1.0), 0.5)).r;
+  float hL = texture(uPeaksTex, vec2(max(uv.x - 1.0 / 64.0, 0.0), 0.5)).r;
+  float dhDx = (hR - hL) * 24.0;
+
+  // 10-flute prism lens slope along bar circumference + live kick/pad ripple
+  float barLocal = fract(uv.x * 64.0) - 0.5;
+  float fluteSlopeX = sin(barLocal * 31.4159) * 0.42;
+  float padEnergy = max(max(uPadPulse.x, uPadPulse.y), max(uPadPulse.z, uPadPulse.w));
+  float live = clamp(uLive, 0.0, 1.0);
+  float dynRipple = sin(uv.x * 38.0 - uTime * 4.2) * (0.08 + 0.24 * uSubKick * live + 0.30 * padEnergy);
+  float slopeY = (uv.y - 0.5) * 1.45 + dynRipple;
+
+  // Analytic 2-surface refraction onto floor plane (zero SDF raymarching!)
+  vec3 N = normalize(vec3(-(dhDx * 0.08 + fluteSlopeX), 1.0, -slopeY * 0.65));
+  vec3 lightDir = normalize(vec3(0.18, -1.0, 0.14));
+  vec3 refr = refract(lightDir, N, 1.0 / ior);
+
+  float barH = 0.16 + hC * (0.72 + 0.25 * live + 0.22 * padEnergy);
+  vec2 landUv = uv + (refr.xz / min(refr.y, -0.15)) * (barH * 0.18);
+
+  // Boost photon density cleanly near active playhead & higher peaks
+  float dPlay = (uv.x - uPlayhead) / 0.055;
+  float playBoost = 1.0 + exp(-(dPlay * dPlay)) * (1.45 + 1.65 * live);
+  float peakGate = 0.38 + 0.95 * hC;
+  float gridRatio = uMapSize / float(grid);
+  float normScale = gridRatio * gridRatio * 0.028;
+
+  gl_PointSize = 5.5;
+  gl_Position = vec4(landUv * 2.0 - 1.0, 0.0, 1.0);
+  vPacket = energy * normScale * playBoost * peakGate * (0.85 + 0.55 * uCentroid * live);
+}
+`;
+
+export const CAUSTIC_FRAG = /* glsl */ `
+in vec3 vPacket;
+out vec4 fragColor;
+
+void main() {
+  vec2 q = 2.0 * gl_PointCoord - 1.0;
+  float w = max(0.0, 1.0 - dot(q, q));
+  // Normalized C1 quadratic splat kernel (interfaces/examples/receiver.frag.glsl)
+  fragColor = vec4(vPacket * (5.2 / (3.14159265 * 6.25)) * w * w, 0.0);
+}
+`;
