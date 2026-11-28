@@ -770,3 +770,407 @@ void main() {
   fragColor = vec4(col, uAlpha);
 }
 `;
+
+/* ============================================================================
+   4. STEM — Block 3 Voltage-Anodized Titanium Strata + Watchmaker Perlage + VFD
+   Distilled from metals/04 (64x32 TiO2 LUT) + metals/07 (3x3 perlage)
+   + electronics/09 (VFD segment intensity pulse)
+   ============================================================================ */
+
+export const STEM_VERT = /* glsl */ `
+out vec2 vUv;
+out vec3 vLocalPos;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec3 vWorldX;
+out vec3 vWorldZ;
+
+void main() {
+  vUv = uv;
+  vLocalPos = position;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  mat3 m3 = mat3(modelMatrix);
+  vWorldNormal = normalize(m3 * normal);
+  vWorldX = m3 * vec3(1.0, 0.0, 0.0);
+  vWorldZ = m3 * vec3(0.0, 0.0, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const STEM_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform sampler2D uTiLut;
+uniform float uVoltage;    // [0..1] base TiO2 voltage index
+uniform vec3  uStemColor;  // Brand stem accent (VOC/DRM/BAS/SYN)
+uniform float uLevel;      // This stem's real RMS [0..1]
+uniform float uMuted;      // 0 = active, 1 = muted
+uniform float uHighlight;  // 0..1 hover / solo focus highlight
+uniform float uPerlage;    // 0 = brushed titanium ring, 1 = 3x3 perlage hub
+uniform float uPhase;
+uniform float uLive;
+uniform float uAlpha;
+
+in vec2 vUv;
+in vec3 vLocalPos;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec3 vWorldX;
+in vec3 vWorldZ;
+
+out vec4 fragColor;
+
+// 3x3 shingled watchmaker perlage rosette swirl (metals/07, mobile-safe)
+vec3 evalPerlage3x3(vec2 uv) {
+  float pitch = 0.24;
+  float dx = pitch;
+  float dy = pitch * 0.72;
+  float rad = pitch * 0.76;
+  float fw = max(length(fwidth(uv)), 0.0008);
+  float aa = max(fw * 1.35, 0.001);
+
+  int baseY = int(floor(uv.y / dy));
+  vec2 winTan = vec2(1.0, 0.0);
+  float slope = 0.0;
+
+  for (int iy = -1; iy <= 1; iy++) {
+    int gy = baseY + iy;
+    float shift = (mod(float(gy), 2.0) > 0.5) ? (0.5 * dx) : 0.0;
+    int baseX = int(floor((uv.x - shift) / dx));
+    for (int ix = -1; ix <= 1; ix++) {
+      int gx = baseX + ix;
+      vec2 gid = vec2(float(gx), float(gy));
+      vec2 rnd = hash22(gid + vec2(17.3, 41.7));
+      vec2 c = vec2((float(gx) + 0.5) * dx + shift, (float(gy) + 0.5) * dy);
+      vec2 rel = uv - c;
+      float d = length(rel);
+      if (d < rad + aa) {
+        float cov = 1.0 - smoothstep(rad - aa, rad + aa, d);
+        vec2 rDir = (d > 1e-5) ? (rel / d) : vec2(1.0, 0.0);
+        vec2 tDir = vec2(-rDir.y, rDir.x);
+        float rNorm = d / rad;
+        float cyc = (fw / rad) * 16.0;
+        float fade = 1.0 - smoothstep(0.28, 0.92, cyc);
+        float g = cos(rNorm * 16.0 * TAU + rnd.x * TAU) * fade;
+        winTan = normalize(mix(winTan, tDir, cov));
+        slope = mix(slope, g, cov);
+      }
+    }
+  }
+  return vec3(winTan, slope);
+}
+
+void main() {
+  vec3 N = normalize(vWorldNormal + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+  float noV = max(dot(N, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 3.4);
+
+  vec2 xz = vLocalPos.xz;
+  float r = length(xz);
+  float ang = atan(xz.y, xz.x);
+
+  // Circumferential tangent or 3x3 watchmaker perlage tangent on hub
+  vec3 localT = (r > 1e-4) ? vec3(-xz.y / r, 0.0, xz.x / r) : vec3(1.0, 0.0, 0.0);
+  float microBump = 0.0;
+  if (uPerlage > 0.01) {
+    vec3 perl = evalPerlage3x3(xz * 1.45);
+    vec3 perlT = vec3(perl.x, 0.0, perl.y);
+    localT = normalize(mix(localT, perlT, uPerlage));
+    microBump = perl.z * 0.09 * uPerlage;
+  } else {
+    float fw = max(fwidth(r), 1e-4);
+    microBump = cos(r * 190.0) * exp(-0.5 * sq(fw * 190.0 * 0.42)) * 0.05;
+  }
+
+  vec3 T = normalize(localT.x * vWorldX + localT.z * vWorldZ + vec3(1e-6));
+  T = normalize(T - N * dot(T, N) + vec3(1e-6));
+  vec3 B = normalize(cross(N, T) + vec3(1e-6));
+  vec3 nPert = normalize(N + B * microBump);
+
+  // 1-fetch 64x32 TiO2 thin-film interference LUT (metals/04)
+  float live = clamp(uLive, 0.0, 1.0);
+  float activeMask = 1.0 - clamp(uMuted, 0.0, 1.0);
+  float voltU = clamp(uVoltage + 0.14 * uLevel * live * activeMask, 0.02, 0.98);
+  vec3 tiF0 = texture(uTiLut, vec2(voltU, noV)).rgb;
+  // Blend physical titanium interference with subtle stem tint; desaturate when muted
+  vec3 tintF0 = mix(tiF0, mix(tiF0, uStemColor * 0.85 + 0.15, 0.42), activeMask);
+  float grayF0 = dot(tintF0, vec3(0.299, 0.587, 0.114));
+  vec3 f0 = mix(vec3(grayF0 * 0.45), tintF0, 0.25 + 0.75 * activeMask);
+
+  vec3 lKey = normalize(vec3(0.45, 0.78, 0.44));
+  vec3 lRim = normalize(vec3(-0.76, 0.36, -0.52));
+  vec3 hKey = normalize(lKey + V);
+  vec3 hRim = normalize(lRim + V);
+  float ndlKey = max(dot(nPert, lKey), 0.0);
+  float ndlRim = max(dot(nPert, lRim), 0.0);
+
+  float at = mix(0.06, 0.14, uMuted);
+  float ab = mix(0.28, 0.42, uMuted);
+  float dKey = dGgxAniso(max(dot(nPert, hKey), 0.0), dot(T, hKey), dot(B, hKey), at, ab);
+  float dRim = dGgxAniso(max(dot(nPert, hRim), 0.0), dot(T, hRim), dot(B, hRim), at * 1.4, ab * 1.2);
+
+  vec3 schlick = f0 + (vec3(1.0) - f0) * fres;
+  vec3 baseDark = vec3(0.018, 0.021, 0.026) * (0.4 + 0.6 * activeMask);
+
+  vec3 col = baseDark * (0.30 + 0.70 * ndlKey);
+  col += schlick * vec3(0.95, 0.98, 1.0) * dKey * ndlKey * 0.48;
+  col += schlick * mix(vec3(0.55, 0.65, 0.72), uStemColor, activeMask) * dRim * ndlRim * 0.42;
+  col += mix(vec3(0.06), uStemColor, 0.35 + 0.65 * activeMask) * fres * (0.28 + 0.52 * uHighlight);
+
+  // Compact VFD perimeter segment ticks (electronics/09) — strictly dark when muted or idle
+  float segPhase = (ang / TAU + 0.5) * 48.0;
+  float fwSeg = max(fwidth(segPhase), 0.01);
+  float tick = aaPulse(segPhase, 0.44, fwSeg);
+  float bandY = smoothstep(0.45, 0.92, abs(N.x) + abs(N.z));
+  float vfdWave = 0.45 + 0.55 * sin(ang * 4.0 - uPhase * TAU * 2.0);
+  float vfdGate = activeMask * (uLevel * live * 1.45 + uHighlight * 0.65);
+  col += uStemColor * tick * bandY * vfdWave * vfdGate * (1.0 - uPerlage);
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
+
+/* ============================================================================
+   5. LASER — Block 3 Single-Plane Scanning Laser Sheet (volumes/16, 0 raymarch)
+   ============================================================================ */
+
+export const LASER_VERT = /* glsl */ `
+out vec2 vUv;
+out vec3 vLocalPos;
+
+void main() {
+  vUv = uv;
+  vLocalPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+export const LASER_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform float uTime;
+uniform vec4  uStems;     // (drm, bas, voc, syn)
+uniform float uLive;
+uniform float uScanY;
+uniform vec3  uColor;
+uniform float uAlpha;
+
+in vec2 vUv;
+in vec3 vLocalPos;
+
+out vec4 fragColor;
+
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0;
+  // Kelvin-Helmholtz shear eddy roll (volumes/16) — single planar evaluation, 0 raymarch!
+  float y = p.y + 0.10 - 0.16 * sin(3.9 * p.x + 0.24 * uTime);
+  float x = p.x + 0.18 * sin(5.6 * y + 0.45 * uTime);
+  vec2 eddy = vec2(x - 0.20, y + 0.02);
+  float turn = 3.4 * exp(-4.2 * dot(eddy, eddy));
+  float ct = cos(turn);
+  float st = sin(turn);
+  eddy = vec2(eddy.x * ct - eddy.y * st, eddy.x * st + eddy.y * ct);
+  x = eddy.x + 0.20;
+  y = eddy.y - 0.02;
+
+  float ripple = 0.18 * sin(4.2 * x + 0.35 * uTime) + 0.08 * sin(7.0 * x - 3.0 * y);
+  float layer = exp(-sq((y - ripple) / 0.18));
+  float billow = 0.55 + 0.45 * fbm3(vec2(x, y) * 3.2 + vec2(uTime * 0.15, -uTime * 0.08));
+
+  // Razor horizontal scan slit moving smoothly with uScanY
+  float slit = exp(-sq((p.y - uScanY) / 0.11));
+  float coreLine = exp(-sq((p.y - uScanY) / 0.016));
+  float radialFade = (1.0 - smoothstep(0.62, 1.0, length(p)));
+
+  float energy = 0.35 + 0.65 * clamp((uStems.x + uStems.y + uStems.z + uStems.w) * 0.45 * uLive, 0.0, 1.0);
+  float intensity = (layer * billow * slit * 0.85 + coreLine * 1.45) * radialFade * energy;
+
+  vec3 col = uColor * intensity * 1.35 + vec3(0.45, 1.0, 0.65) * coreLine * radialFade * 0.55;
+  float alpha = clamp(intensity * uAlpha, 0.0, 0.92);
+  if (alpha <= 0.002) discard;
+  fragColor = vec4(col, alpha);
+}
+`;
+
+/* ============================================================================
+   6. BAR — Block 4 64 Instanced Fluted Dichroic Waveform Monoliths
+   Distilled from ceramics/08 (energy-conserving airyDichroic R + T == 1)
+   + optics/06 (sinc-AA photoelastic kick stress fringes)
+   ============================================================================ */
+
+export const BAR_VERT = /* glsl */ `
+uniform float uTime;
+uniform float uSubKick;
+uniform float uLive;
+uniform vec4  uPadPulse;
+
+out vec3 vLocalPos;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out float vBarNorm;
+out vec3 vInstColor;
+
+void main() {
+  vLocalPos = position;
+  vBarNorm = (float(gl_InstanceID) + 0.5) / 64.0;
+
+  // Subtle vertical fluting relief along cylinder/prism sides (interfaces/04)
+  vec3 pos = position;
+  float ang = atan(pos.z, pos.x);
+  float flute = 1.0 + 0.055 * cos(ang * 10.0);
+  pos.xz *= flute;
+
+  #ifdef USE_INSTANCING
+    mat4 instMat = instanceMatrix;
+    vec4 wp = modelMatrix * instMat * vec4(pos, 1.0);
+    vWorldNormal = normalize(mat3(modelMatrix) * mat3(instMat) * normal);
+  #else
+    vec4 wp = modelMatrix * vec4(pos, 1.0);
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  #endif
+
+  #ifdef USE_INSTANCING_COLOR
+    vInstColor = instanceColor;
+  #else
+    vInstColor = vec3(1.0);
+  #endif
+
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const BAR_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform float uTime;
+uniform float uPlayhead;
+uniform float uLoopStart;
+uniform float uLoopEnd;
+uniform float uLoopActive;
+uniform float uSubKick;
+uniform float uCentroid;
+uniform float uLive;
+uniform float uCutoff;
+uniform float uDrive;
+uniform float uHoverBar;
+uniform vec4  uPadPulse;
+uniform float uAlpha;
+
+in vec3 vLocalPos;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in float vBarNorm;
+in vec3 vInstColor;
+
+out vec4 fragColor;
+
+// Energy-conserving 6-band stopband dichroic interference: reflRGB + transRGB == 1 (ceramics/08)
+float stopbandR(float opd, float lambda) {
+  float s = sin(PI * opd / lambda);
+  float s2 = s * s;
+  return s2 * s2;
+}
+
+void airyDichroic(float cosThetaGlass, float thicknessNm, out vec3 reflRGB, out vec3 transRGB) {
+  const float IOR_GLASS = 1.52;
+  const float IOR_FILM  = 2.28;
+  float cG = clamp(abs(cosThetaGlass), 0.05, 1.0);
+  float sinG2 = max(0.0, 1.0 - cG * cG);
+  float ratio = IOR_GLASS / IOR_FILM;
+  float cosFilm = sqrt(max(1e-4, 1.0 - ratio * ratio * sinG2));
+  float opd = 2.0 * IOR_FILM * thicknessNm * cosFilm;
+
+  float r0 = stopbandR(opd, 650.0);
+  float r1 = stopbandR(opd, 600.0);
+  float r2 = stopbandR(opd, 555.0);
+  float r3 = stopbandR(opd, 515.0);
+  float r4 = stopbandR(opd, 475.0);
+  float r5 = stopbandR(opd, 435.0);
+
+  float R = 0.56 * r0 + 0.44 * r1;
+  float G = 0.20 * r1 + 0.50 * r2 + 0.30 * r3;
+  float B = 0.12 * r3 + 0.46 * r4 + 0.42 * r5;
+
+  reflRGB  = clamp(vec3(R, G, B), 0.0, 1.0);
+  transRGB = clamp(vec3(1.0) - reflRGB, 0.0, 1.0);
+}
+
+// Analytical crossed-polarizer sinc-AA stress fringes (optics/06)
+vec2 stressTensor(vec2 v) {
+  float r = dot(v, v) + 0.004;
+  return abs(v.x) * vec2(v.x * v.x - v.y * v.y, 2.0 * v.x * v.y) / (r * r);
+}
+
+vec3 evalStressFringe(vec2 q, float load) {
+  if (load <= 0.01) return vec3(0.0);
+  vec2 sAxis = stressTensor(q - vec2(1.0, 0.0)) + stressTensor(q + vec2(1.0, 0.0));
+  vec3 ret = length(sAxis) * (2.6 * load) * vec3(0.85, 1.0, 1.145);
+  vec3 bw = max(fwidth(ret), vec3(1e-4));
+  vec3 intensity = 0.5 - 0.5 * cos(2.0 * ret) * sin(bw) / bw;
+  float orient = sq(sin(atan(sAxis.y, sAxis.x) - 1.02));
+  return intensity * orient * load * 0.72;
+}
+
+void main() {
+  vec3 N = normalize(vWorldNormal + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+  float noV = max(dot(N, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 3.2);
+
+  // Per-bar dichroic film thickness shifted by bar position, tone filter cutoff, and spectral centroid
+  float live = clamp(uLive, 0.0, 1.0);
+  float thickNm = 235.0 + vBarNorm * 140.0 + uCutoff * 95.0 + uCentroid * live * 65.0;
+  vec3 reflRGB;
+  vec3 transRGB;
+  airyDichroic(noV, thickNm, reflRGB, transRGB);
+
+  vec3 lKey = normalize(vec3(0.45, 0.82, 0.36));
+  vec3 lRim = normalize(vec3(-0.78, 0.32, -0.54));
+  float ndl = max(dot(N, lKey), 0.0);
+  float specKey = pow(max(dot(N, normalize(lKey + V)), 1e-6), 72.0);
+  float specRim = pow(max(dot(N, normalize(lRim + V)), 1e-6), 38.0);
+
+  // Jewel-grade dichroic obsidian crystal body (R + T == 1 energy conserving)
+  vec3 bodyCol = mix(transRGB * 0.24, reflRGB * 0.95, fres);
+  vec3 col = bodyCol * (0.42 + 0.72 * ndl) * vInstColor;
+  col += mix(vec3(0.88, 0.94, 1.0), reflRGB, 0.74) * specKey * 1.85;
+  col += mix(vec3(0.0, 0.92, 1.0), reflRGB, 0.45) * (specRim * 0.65 + fres * 0.55);
+
+  // Photoelastic stress fringes pulsing on kick / pad strikes (optics/06)
+  float padEnergy = max(max(uPadPulse.x, uPadPulse.y), max(uPadPulse.z, uPadPulse.w));
+  float stressLoad = clamp(uSubKick * live * 0.85 + padEnergy * 0.95 + uDrive * 0.35, 0.0, 1.2);
+  col += evalStressFringe(vLocalPos.xy * 1.6, stressLoad) * (0.35 + 0.65 * fres);
+
+  // Playhead HDR sweep, loop range tint, and direct hover highlight
+  float dPlay = abs(vBarNorm - uPlayhead);
+  float playGlow = smoothstep(0.028, 0.004, dPlay) * (0.45 + 1.15 * live);
+  float barIdx = floor(vBarNorm * 64.0);
+  float isHover = (uHoverBar >= 0.0 && abs(barIdx - uHoverBar) < 0.5) ? 1.0 : 0.0;
+
+  float inLoop = 0.0;
+  if (uLoopActive > 0.5) {
+    float lo = min(uLoopStart, uLoopEnd);
+    float hi = max(uLoopStart, uLoopEnd);
+    inLoop = step(lo, vBarNorm) * step(vBarNorm, hi);
+    // Dim outside-loop bars subtly so the active chop pops unmistakably
+    col *= mix(0.42, 1.15, inLoop);
+  }
+
+  // Selective HDR emissives (> 1.0 crosses post.ts Bloom threshold cleanly!)
+  vec3 cAcid = vec3(0.0, 1.85, 0.48);
+  vec3 cCyan = vec3(0.0, 1.35, 1.75);
+  vec3 cHot  = vec3(1.80, 0.05, 1.10);
+
+  col += mix(cAcid, cHot, uDrive * 0.65) * playGlow;
+  col += cCyan * inLoop * (0.22 + 0.45 * fres);
+  col += cCyan * isHover * (0.85 + 0.65 * fres);
+  col += mix(cAcid, cHot, uPadPulse.y + uPadPulse.w) * padEnergy * fres * 0.75;
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
