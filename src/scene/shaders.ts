@@ -223,3 +223,239 @@ float hexEdgeDist(vec2 p) {
   return 0.5 - max(ap.x, ap.x * 0.5 + ap.y * 0.8660254);
 }
 `;
+
+/* ============================================================================
+   1. DISC — Block 1 Machined Vinyl Platter & Brushed Aluminum Skirt
+   Distilled from materials/19 (damascusEtch_box) + sculpt/16 (damSpiral)
+   + metals/01 (D_GGX_Aniso) + print/11 (marbling) + electronics/04 (diffraction)
+   + wear/08 (touch smudge)
+   ============================================================================ */
+
+export const DISC_VERT = /* glsl */ `
+out vec3 vLocalPos;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec3 vWorldX;
+out vec3 vWorldZ;
+
+void main() {
+  vLocalPos = position;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  mat3 m3 = mat3(modelMatrix);
+  vWorldNormal = normalize(m3 * normal);
+  vWorldX = m3 * vec3(1.0, 0.0, 0.0);
+  vWorldZ = m3 * vec3(0.0, 0.0, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const DISC_FRAG = /* glsl */ `
+${GLSL_COMMON}
+
+uniform sampler2D uWaveTex;
+uniform float uRadius;
+uniform float uAngle;
+uniform vec4  uStems;     // (drm, bas, voc, syn)
+uniform vec4  uBands;     // (sub, bass, mid, high)
+uniform float uCentroid;
+uniform float uLive;
+uniform float uSeed;
+uniform vec2  uTouchUv;
+uniform float uTouchAge;
+uniform float uAlpha;
+
+in vec3 vLocalPos;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec3 vWorldX;
+in vec3 vWorldZ;
+
+out vec4 fragColor;
+
+// 3-lobe CIE Gaussian spectral response (electronics/04)
+vec3 spectralRGB(float nm) {
+  vec3 v = (nm - vec3(606.0, 536.0, 452.0)) / vec3(42.0, 32.0, 26.0);
+  float mask = smoothstep(380.0, 415.0, nm) * (1.0 - smoothstep(685.0, 725.0, nm));
+  return exp(-0.5 * v * v) * mask;
+}
+
+// Track-seeded combed marbling sheen (print/11)
+vec3 marbleTint(vec2 p, float seed) {
+  float a = seed * 6.13;
+  mat2 rm = mat2(cos(a), -sin(a), sin(a), cos(a));
+  vec2 q = rm * p * 1.45;
+  q.x += 0.04 * sin(q.y * 6.5 + q.x * 3.0 + seed * 11.0);
+  float t = q.x * 5.2 + 0.14 * sin(q.y * 2.8 + seed * 4.3);
+  float rake = exp(-5.0 * abs(fract(t + 0.5) - 0.5));
+  float dy = q.y - 0.28 * rake;
+  float s = dy * 4.2 + 0.38 * fbm3(vec2(q.x * 3.2, dy * 5.2) + seed * 7.1);
+  float v = fract(s);
+  vec3 cDark = vec3(0.012, 0.014, 0.018);
+  vec3 cTintA = mix(vec3(0.01, 0.065, 0.035), vec3(0.01, 0.052, 0.078), hash11(seed * 1.7 + 0.3));
+  vec3 cTintB = mix(vec3(0.068, 0.010, 0.048), vec3(0.072, 0.046, 0.008), hash11(seed * 2.9 + 1.1));
+  vec3 col = mix(cDark, cTintA, smoothstep(0.18, 0.38, v) * (1.0 - smoothstep(0.45, 0.62, v)));
+  col = mix(col, cTintB, smoothstep(0.66, 0.78, v) * (1.0 - smoothstep(0.84, 0.94, v)));
+  return col;
+}
+
+// Sebaceous fingerprint dislocation whorl (wear/08)
+float touchDislocation(vec2 q, vec2 s, vec2 e) {
+  vec2 a = q - s;
+  vec2 b = q - e;
+  return atan(a.y * b.x - a.x * b.y, dot(a, b) + 1e-5);
+}
+
+float evalTouchSmudge(vec2 xz, vec2 uvTouch, float age) {
+  if (age <= 0.005) return 0.0;
+  vec2 q = (xz - uvTouch) * 4.6;
+  float boundary = length(q * vec2(1.04, 0.86));
+  if (boundary > 1.25) return 0.0;
+  float pressure = 1.0 - smoothstep(0.58, 1.04, boundary);
+  vec2 v = q - vec2(-0.12, 0.14);
+  float field = length(vec2(v.x, max(v.y, 0.0) + 0.15 * min(v.y, 0.0)));
+  float phase = field * 64.0 + touchDislocation(q, vec2(-0.38, 0.12), vec2(-0.44, 0.28));
+  float fw = clamp(64.0 * fwidth(field), 0.0, 2.8);
+  float ridge = mix(smoothstep(-0.2, 0.55, cos(phase)), 0.45, smoothstep(1.6, 2.8, fw));
+  return pressure * ridge * age * 0.42;
+}
+
+void main() {
+  // Normalize local radius relative to outer platter edge via uRadius
+  vec2 xz = vLocalPos.xz / max(uRadius, 1e-4);
+  float r = length(xz);
+  float ang = atan(xz.y, xz.x);
+
+  vec3 N = normalize(vWorldNormal + vec3(1e-6));
+  vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+
+  vec3 localT = (r > 1e-4) ? vec3(-xz.y / r, 0.0, xz.x / r) : vec3(1.0, 0.0, 0.0);
+  vec3 T = normalize(localT.x * vWorldX + localT.z * vWorldZ + vec3(1e-6));
+  T = normalize(T - N * dot(T, N) + vec3(1e-6));
+  vec3 B = normalize(cross(N, T) + vec3(1e-6));
+
+  // Region masks: center label (<0.34), grooved vinyl (0.34..0.90), brushed aluminum skirt (>0.90)
+  float isVinyl = smoothstep(0.325, 0.355, r) * (1.0 - smoothstep(0.895, 0.922, r));
+  float isSkirt = smoothstep(0.898, 0.926, r);
+
+  // Zero-moire spiral vinyl grooves: damascusEtch_box on continuous damSpiral coordinate L
+  float L = r * 145.0 + ang / TAU;
+  vec2 dL = vec2(dFdx(L), dFdy(L));
+  float W = sqrt(dot(dL, dL) + 0.0064);
+  float grooveRidge = damascusEtch_box(L, 0.08, 0.56, W);
+  float grooveSlope = damascusEtch_box(L + 0.22, 0.08, 0.56, W) - grooveRidge;
+
+  // Radial-turned brushed aluminum skirt (metals/01 Gaussian fwidth-damped concentric lathe grooves)
+  float dr = max(fwidth(r), 1e-4);
+  float w1 = 230.0 * TAU;
+  float w2 = 520.0 * TAU;
+  float aa1 = exp(-0.5 * sq(dr * w1 * 0.42));
+  float aa2 = exp(-0.5 * sq(dr * w2 * 0.42));
+  float lathe = (cos(r * w1) * aa1 * 0.65 + cos(r * w2 + 1.37) * aa2 * 0.35);
+  float chatter = (vnoise(vec2(r * 165.0, 2.1)) - 0.5) * exp(-0.5 * sq(dr * 165.0 * 1.3));
+
+  // Track-band lead-out dividers between the 4 concentric stem bands
+  float trackGap = smoothstep(0.010, 0.002, abs(r - 0.485))
+                 + smoothstep(0.010, 0.002, abs(r - 0.620))
+                 + smoothstep(0.010, 0.002, abs(r - 0.755));
+  trackGap = clamp(trackGap, 0.0, 1.0);
+
+  // Touch oil smudge mask (wear/08)
+  float smudge = evalTouchSmudge(xz, uTouchUv, uTouchAge) * isVinyl;
+
+  // Perturb normal across groove flanks / lathe ridges
+  float bumpVinyl = grooveSlope * (0.24 - 0.14 * trackGap);
+  float bumpSkirt = (lathe * 0.065 + chatter * 0.045);
+  vec3 nPert = normalize(N + B * mix(bumpVinyl, bumpSkirt, isSkirt));
+  vec3 tPert = normalize(T - nPert * dot(T, nPert) + vec3(1e-6));
+  vec3 bPert = normalize(cross(nPert, tPert) + vec3(1e-6));
+
+  float noV = max(dot(nPert, V), 1e-4);
+  float fres = pow(max(1.0 - noV, 1e-6), 4.2);
+
+  // Anisotropic roughness (metals/01 + smudge roughness bump)
+  float at = mix(0.032 + smudge * 0.18, 0.045, isSkirt);
+  float ab = mix(0.22 + smudge * 0.24, 0.38, isSkirt) * (1.0 + 0.15 * chatter);
+
+  // Negative-fill studio lighting (key + acid rim + cyan rim)
+  vec3 lKey  = normalize(vec3(0.48, 0.76, 0.44));
+  vec3 lAcid = normalize(vec3(-0.78, 0.36, -0.50));
+  vec3 lCyan = normalize(vec3(0.76, 0.32, -0.56));
+
+  vec3 hKey  = normalize(lKey + V);
+  vec3 hAcid = normalize(lAcid + V);
+  vec3 hCyan = normalize(lCyan + V);
+
+  float ndlKey  = max(dot(nPert, lKey), 0.0);
+  float ndlAcid = max(dot(nPert, lAcid), 0.0);
+  float ndlCyan = max(dot(nPert, lCyan), 0.0);
+
+  float dKey  = dGgxAniso(max(dot(nPert, hKey), 0.0), dot(tPert, hKey), dot(bPert, hKey), at, ab);
+  float dAcid = dGgxAniso(max(dot(nPert, hAcid), 0.0), dot(tPert, hAcid), dot(bPert, hAcid), at * 1.4, ab * 1.1);
+  float dCyan = dGgxAniso(max(dot(nPert, hCyan), 0.0), dot(tPert, hCyan), dot(bPert, hCyan), at * 1.4, ab * 1.1);
+
+  // Base albedos: marbled pressed black vinyl vs brushed aluminum F0 (0.913, 0.921, 0.925)
+  vec3 vinylCol = marbleTint(xz, uSeed) * (0.85 + 0.32 * grooveRidge);
+  vec3 skirtCol = vec3(0.22, 0.24, 0.26) * (1.0 + 0.14 * chatter);
+  vec3 baseCol = mix(vinylCol, skirtCol, isSkirt);
+
+  vec3 f0 = mix(vec3(0.048), vec3(0.913, 0.921, 0.925), isSkirt);
+  vec3 schlick = f0 + (vec3(1.0) - f0) * fres;
+
+  // Negative-fill studio reflection band (crisp black-to-silver contrast)
+  vec3 refl = reflect(-V, nPert);
+  float negFlag = smoothstep(0.62, 0.88, dot(refl, normalize(vec3(-0.18, 0.34, 0.92))));
+  float envMask = 1.0 - 0.72 * negFlag;
+
+  vec3 col = baseCol * (0.26 + 0.74 * ndlKey);
+  col += schlick * vec3(0.96, 0.98, 1.0) * dKey * ndlKey * mix(0.26, 0.62, isSkirt) * envMask;
+  col += schlick * vec3(0.04, 1.0, 0.28) * dAcid * ndlAcid * 0.24;
+  col += schlick * vec3(0.04, 0.80, 1.0) * dCyan * ndlCyan * 0.22;
+  col += mix(vec3(0.04, 0.05, 0.065), vec3(0.16, 0.19, 0.22), isSkirt) * fres * envMask;
+  col = mix(col, col * 0.82 + vec3(0.05, 0.055, 0.06) * fres, smudge);
+
+  // Radial groove diffraction orders m=1..2 (electronics/04)
+  float pitchNm = 1480.0 + 280.0 * uCentroid * uLive;
+  float sinTerm = abs(dot(bPert, lKey) + dot(bPert, V));
+  vec3 diffSpec = spectralRGB(pitchNm * sinTerm) + 0.45 * spectralRGB(pitchNm * sinTerm * 0.5);
+  float bow = 1.0 - abs(dot(tPert, hKey));
+  col += diffSpec * isVinyl * (0.10 + 0.22 * sq(bow)) * (0.65 + 0.35 * grooveRidge) * (1.0 + 0.45 * uBands.w * uLive);
+
+  // Subtle etched band divider hairlines
+  col += vec3(0.05, 0.065, 0.07) * trackGap * isVinyl;
+
+  // 4 live concentric stem rings + 128-bin uWaveTex trace — STRICTLY 0.0 when uLive == 0.0!
+  float live = clamp(uLive, 0.0, 1.0);
+  if (live > 0.001 && isVinyl > 0.01) {
+    float normR = clamp((r - 0.355) / 0.54, 0.0, 1.0);
+    float waveU = fract((ang / TAU) + 0.5);
+    float waveVal = (texture(uWaveTex, vec2(waveU, 0.5)).r - 0.5) * 2.0;
+
+    float bVoc = smoothstep(0.355, 0.380, r) * (1.0 - smoothstep(0.460, 0.485, r));
+    float bDrm = smoothstep(0.490, 0.515, r) * (1.0 - smoothstep(0.595, 0.620, r));
+    float bBas = smoothstep(0.625, 0.650, r) * (1.0 - smoothstep(0.730, 0.755, r));
+    float bSyn = smoothstep(0.760, 0.785, r) * (1.0 - smoothstep(0.870, 0.895, r));
+
+    float grooveMod = 0.55 + 0.45 * grooveRidge;
+    vec3 stemGlow = vec3(0.0);
+    stemGlow += vec3(0.0, 1.28, 1.65) * bVoc * pow(max(uStems.z, 1e-6), 1.2) * 1.25;
+    stemGlow += vec3(0.0, 1.70, 0.44) * bDrm * pow(max(uStems.x, 1e-6), 1.2) * 1.35;
+    stemGlow += vec3(1.62, 0.0, 1.02) * bBas * pow(max(uStems.y, 1e-6), 1.2) * 1.30;
+    stemGlow += vec3(1.58, 1.02, 0.04) * bSyn * pow(max(uStems.w, 1e-6), 1.2) * 1.20;
+
+    // Live 128-bin oscilloscope groove trace sweeping at active mid radius
+    float waveDist = abs(normR - (0.50 + waveVal * 0.24));
+    float traceLine = smoothstep(0.024, 0.004, waveDist) * abs(waveVal) * 1.8;
+    vec3 traceCol = mix(vec3(0.0, 1.55, 0.42), vec3(0.0, 1.15, 1.55), normR);
+
+    col += (stemGlow + traceCol * traceLine) * grooveMod * isVinyl * live;
+  }
+
+  // Outer machined rim bevel highlight
+  float outerLip = smoothstep(0.982, 0.999, r);
+  col += vec3(0.28, 0.34, 0.34) * outerLip;
+
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) / 255.0, vec3(0.0));
+  fragColor = vec4(col, uAlpha);
+}
+`;
