@@ -6,8 +6,6 @@ export const CHAPTERS: readonly Chapter[] = ['signal', 'create', 'stems', 'studi
 export type Stem = 'voc' | 'drm' | 'bas' | 'syn';
 export const STEMS: readonly Stem[] = ['voc', 'drm', 'bas', 'syn'] as const;
 
-export type SectionId = 'hero' | 'studio' | 'build';
-
 export type Drum = 'kick' | 'snare' | 'hat' | 'synth';
 export type Tick = 'switch' | 'latch' | 'skip' | 'tap';
 
@@ -18,11 +16,9 @@ export interface Levels {
   syn: number;
 }
 
-export interface StemLevels {
-  voc: number;
-  drm: number;
-  bas: number;
-  syn: number;
+export interface Mixer {
+  cutoff: number;
+  drive: number;
 }
 
 export interface Loop {
@@ -60,46 +56,10 @@ export interface State {
   peaksVersion: number;
 }
 
-export interface Mixer {
-  cutoff: number;
-  drive: number;
-}
-
 export const DEFAULT_MIXER: Mixer = {
   cutoff: 1,
   drive: 0,
 };
-
-export interface Peaks {
-  master: Float32Array | null;
-  stems: Record<StemKey, Float32Array | null>;
-}
-
-export interface Snapshot {
-  armed: boolean;
-  playing: boolean;
-  loading: boolean;
-  muted: boolean;
-  separated: boolean;
-  trackId: string | null;
-}
-
-const FADE_IN_S = 0.14;
-const FADE_PAUSE_S = 0.1;
-const FADE_STOP_S = 0.28;
-const XFADE_MANUAL_S = 0.3;
-const XFADE_UPGRADE_S = 0.26;
-const XFADE_SECTION_S = 0.42;
-const SEEK_FADE_S = 0.028;
-const AMBIENT_GAIN = 0.26;
-const ACTIVE_GAIN = 0.88;
-const TICK_GAIN = ACTIVE_GAIN * Math.pow(10, -18 / 20);
-const RATE_MIN = 0.25;
-const RATE_MAX = 2.2;
-const RATE_HOLD_MS = 140;
-
-const TICK_PITCH = [0.97, 1.0, 1.035, 0.99] as const;
-const EMPTY_PEAKS = new Float32Array(PEAK_BARS);
 
 export const PEAK_BARS = 64;
 
@@ -121,7 +81,20 @@ export function createTelemetry(): Telemetry {
   };
 }
 
-const STEM_KEYS: readonly StemKey[] = ['voc', 'drm', 'bas', 'syn'];
+const FADE_IN_S = 0.14;
+const FADE_PAUSE_S = 0.1;
+const FADE_STOP_S = 0.28;
+const XFADE_MANUAL_S = 0.3;
+const XFADE_UPGRADE_S = 0.26;
+const SEEK_FADE_S = 0.028;
+const ACTIVE_GAIN = 0.88;
+const TICK_GAIN = ACTIVE_GAIN * Math.pow(10, -18 / 20);
+const RATE_MIN = 0.25;
+const RATE_MAX = 2.2;
+const RATE_HOLD_MS = 140;
+
+const TICK_PITCH = [0.97, 1.0, 1.035, 0.99] as const;
+const EMPTY_PEAKS = new Float32Array(PEAK_BARS);
 
 const STEM_ENDPOINT: Record<Stem, SeparatedStem> = {
   voc: 'vocals',
@@ -226,7 +199,6 @@ class Player {
   private busGain: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
-  private sectionGain: GainNode | null = null;
   private voiceGain: GainNode | null = null;
   private tickGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -242,7 +214,6 @@ class Player {
   private freqDbBuf = new Float32Array(128);
   private prevMagBuf = new Float32Array(128);
   private masterTimeBytes = new Uint8Array(256);
-  private stemBuffer = new Float32Array(256);
 
   private track: Track | null = null;
   private stemsMuted: Record<Stem, boolean> = {
@@ -252,11 +223,6 @@ class Player {
     syn: false,
   };
   private solo: Stem | null = null;
-  private section: SectionId = 'hero';
-  private stage: StageId = 'stems';
-  private tool: ToolId = 'mixer';
-  private mode: EngineMode = 'master';
-  private levelsState: StemLevels = { voc: 0.9, drm: 0.95, bas: 0.85, syn: 0.85 };
   private mixerState: Mixer = { ...DEFAULT_MIXER };
   private loopState: Loop = { start: 0, end: 1, active: false };
 
@@ -270,8 +236,6 @@ class Player {
   private lastTelemetryMs = 0;
   private tickVariant = 0;
   private peaksVersion = 0;
-  private idleOffset = 0;
-  private idleEpoch = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
 
   private armed = true;
   private muted = false;
@@ -304,17 +268,6 @@ class Player {
     this.listeners.add(fn);
     fn(this.state);
     return () => this.listeners.delete(fn);
-  }
-
-  public snapshot(): Snapshot {
-    return {
-      armed: this.armed,
-      playing: this.playing && !this.muted,
-      loading: this.loading,
-      muted: this.muted,
-      separated: Boolean(this.activeDeck?.separated),
-      trackId: this.track?.id ?? null,
-    };
   }
 
   private emit() {
@@ -946,35 +899,6 @@ class Player {
     }
   }
 
-  public mute() {
-    this.idleOffset = this.progress().time;
-    this.idleEpoch = performance.now() / 1000;
-    this.muted = true;
-    this.playing = false;
-    const ctx = this.ctx;
-    if (ctx && this.masterGain) {
-      const now = ctx.currentTime;
-      const mg = this.masterGain.gain;
-      const cur = Math.max(0, mg.value);
-      mg.cancelScheduledValues(now);
-      if (cur > 0.001) {
-        mg.setValueCurveAtTime(curveCos(cur, 0), now, FADE_PAUSE_S);
-      } else {
-        mg.setValueAtTime(0, now);
-      }
-    }
-    this.emit();
-  }
-
-  public toggle(): boolean {
-    if (this.muted || !this.playing) {
-      void this.resume(true);
-      return true;
-    }
-    this.mute();
-    return false;
-  }
-
   public seek(ratio: number, autoPlay = true) {
     const clamped = clamp(ratio, 0, 0.992);
     if (
@@ -1064,6 +988,17 @@ class Player {
     this.emit();
   }
 
+  public setMixer(patch: Partial<Mixer>) {
+    this.mixerState = {
+      cutoff: patch.cutoff !== undefined ? clamp(patch.cutoff, 0, 1) : this.mixerState.cutoff,
+      drive: patch.drive !== undefined ? clamp(patch.drive, 0, 1) : this.mixerState.drive,
+    };
+    if (this.activeDeck) {
+      this.applyDeckDsp(this.activeDeck, 0.065);
+    }
+    this.emit();
+  }
+
   public setLoop(start: number, end: number) {
     const a = clamp(Math.min(start, end), 0, 0.94);
     const b = clamp(Math.max(start, end), a + 0.06, 1);
@@ -1102,76 +1037,95 @@ class Player {
     }
   }
 
-  public getLoop(): Loop | null {
-    return this.loopState ? { ...this.loopState } : null;
-  }
+  /** Real procedural Web Audio 4-voice drum & synth hit generator. */
+  public triggerDrum(drum: Drum, accent = 0.86) {
+    const ctx = this.ensureContext();
+    const out = this.voiceGain;
+    if (!ctx || !out) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
 
-  public setMixer(patch: Partial<Mixer>) {
-    this.mixerState = {
-      cutoff: patch.cutoff !== undefined ? clamp(patch.cutoff, 0, 1) : this.mixerState.cutoff,
-      drive: patch.drive !== undefined ? clamp(patch.drive, 0, 1) : this.mixerState.drive,
-    };
-    if (this.activeDeck) {
-      this.applyDeckDsp(this.activeDeck, 0.065);
-    }
-    this.emit();
-  }
+    const now = ctx.currentTime;
+    const gain = clamp(accent, 0.15, 1);
 
-  public resetMixer() {
-    this.mixerState = { ...DEFAULT_MIXER };
-    if (this.activeDeck) {
-      this.applyDeckDsp(this.activeDeck, 0.14);
-    }
-  }
+    if (drum === 'kick') {
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(152, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+      env.gain.setValueAtTime(0.84 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.connect(env);
+      env.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.24);
 
-  public setSection(section: SectionId) {
-    if (this.section === section) return;
-    this.section = section;
-    const ctx = this.ctx;
-    if (ctx && this.sectionGain) {
-      const now = ctx.currentTime;
-      const target = section === 'studio' ? ACTIVE_GAIN : AMBIENT_GAIN;
-      const sg = this.sectionGain.gain;
-      const cur = sg.value;
-      sg.cancelScheduledValues(now);
-      sg.setValueCurveAtTime(target > cur ? curveSin(cur, target) : curveCos(cur, target), now, XFADE_SECTION_S);
+      const click = ctx.createOscillator();
+      const cEnv = ctx.createGain();
+      click.type = 'triangle';
+      click.frequency.setValueAtTime(2200, now);
+      click.frequency.exponentialRampToValueAtTime(320, now + 0.012);
+      cEnv.gain.setValueAtTime(0.26 * gain, now);
+      cEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.016);
+      click.connect(cEnv);
+      cEnv.connect(out);
+      click.start(now);
+      click.stop(now + 0.02);
+      return;
     }
-    if (this.activeDeck) {
-      this.applyDeckDsp(this.activeDeck, XFADE_SECTION_S);
-      this.applyDeckStems(this.activeDeck, XFADE_SECTION_S);
-    }
-  }
 
-  public setStage(stage: StageId) {
-    if (this.stage === stage) return;
-    this.stage = stage;
-    if (this.activeDeck) {
-      this.applyDeckDsp(this.activeDeck, XFADE_MANUAL_S);
-      this.applyDeckStems(this.activeDeck, XFADE_MANUAL_S);
-    }
-  }
+    if (drum === 'snare') {
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1900;
+      bp.Q.value = 0.85;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.5 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.145);
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(out);
+      src.start(now);
+      src.stop(now + 0.16);
 
-  public setTool(tool: ToolId) {
-    if (this.tool === tool) return;
-    this.tool = tool;
-    if (this.activeDeck && this.stage === 'edit') {
-      this.applyDeckDsp(this.activeDeck, XFADE_MANUAL_S);
+      const body = ctx.createOscillator();
+      const bEnv = ctx.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(215, now);
+      body.frequency.exponentialRampToValueAtTime(118, now + 0.075);
+      bEnv.gain.setValueAtTime(0.34 * gain, now);
+      bEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      body.connect(bEnv);
+      bEnv.connect(out);
+      body.start(now);
+      body.stop(now + 0.11);
+      return;
     }
-  }
 
-  public setMode(mode: EngineMode) {
-    if (this.mode === mode) return;
-    this.mode = mode;
-    if (this.activeDeck && this.stage === 'generate') {
-      this.applyDeckDsp(this.activeDeck, XFADE_MANUAL_S);
+    if (drum === 'hat') {
+      const src = ctx.createBufferSource();
+      src.buffer = this.ensureNoiseBuffer(ctx);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 7600;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.3 * gain, now);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
+      src.connect(hp);
+      hp.connect(env);
+      env.connect(out);
+      src.start(now);
+      src.stop(now + 0.068);
+      return;
     }
-  }
 
-  public setLevels(levels: StemLevels) {
-    this.levelsState = { ...levels };
-    if (this.activeDeck) {
-      this.applyDeckStems(this.activeDeck, FADE_PAUSE_S);
-    }
+    this.triggerNote(60, gain * 0.88, 0.24);
+    this.triggerNote(67, gain * 0.62, 0.22);
+    this.triggerNote(74, gain * 0.5, 0.2);
   }
 
   public triggerNote(midi: number, velocity = 0.78, durS = 0.28) {
@@ -1284,95 +1238,148 @@ class Player {
     body.stop(now + 0.052);
   }
 
-  /** Real procedural Web Audio 4-voice drum & synth hit generator. */
-  public triggerDrum(drum: Drum, accent = 0.86) {
-    const ctx = this.ensureContext();
-    const out = this.voiceGain;
-    if (!ctx || !out) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
+  /** Zero-allocation telemetry read for the 3D WebGL stage. Honest zeros when paused or muted. */
+  public readTelemetry(out: Telemetry) {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const dt = this.lastTelemetryMs > 0 ? clamp((nowMs - this.lastTelemetryMs) / 1000, 0.001, 0.1) : 0.016;
+    this.lastTelemetryMs = nowMs;
+
+    if (
+      this.activeDeck &&
+      Math.abs(this.targetRate - 1) > 0.002 &&
+      nowMs - this.rateSetAt > RATE_HOLD_MS
+    ) {
+      this.setRate(1);
     }
 
-    const now = ctx.currentTime;
-    const gain = clamp(accent, 0.15, 1);
+    const deck = this.activeDeck;
+    const ctx = this.ctx;
+    const analyser = this.masterAnalyser;
+    const live = Boolean(deck && ctx && analyser && ctx.state === 'running' && this.playing && !this.muted);
 
-    if (drum === 'kick') {
-      const osc = ctx.createOscillator();
-      const env = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(152, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
-      env.gain.setValueAtTime(0.84 * gain, now);
-      env.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.connect(env);
-      env.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.24);
+    if (!live || !deck || !ctx || !analyser) {
+      out.live = 0;
+      out.stems[0] = 0;
+      out.stems[1] = 0;
+      out.stems[2] = 0;
+      out.stems[3] = 0;
+      out.bands[0] = 0;
+      out.bands[1] = 0;
+      out.bands[2] = 0;
+      out.bands[3] = 0;
+      out.subKick = 0;
+      out.transient = 0;
+      out.centroid = 0;
+      out.wave.fill(128);
+      this.subAvg = 0;
+      this.subKickEnv = 0;
+      this.transientEnv = 0;
+      this.prevMagBuf.fill(0);
 
-      const click = ctx.createOscillator();
-      const cEnv = ctx.createGain();
-      click.type = 'triangle';
-      click.frequency.setValueAtTime(2200, now);
-      click.frequency.exponentialRampToValueAtTime(320, now + 0.012);
-      cEnv.gain.setValueAtTime(0.26 * gain, now);
-      cEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.016);
-      click.connect(cEnv);
-      cEnv.connect(out);
-      click.start(now);
-      click.stop(now + 0.02);
+      const dur = deck?.duration ?? this.track?.extractSeconds ?? 18;
+      const t = clamp(this.pausedOffset, 0, dur);
+      out.time = t;
+      out.duration = dur;
+      out.progress = dur > 0 ? t / dur : 0;
+      out.songPhase = out.progress;
       return;
     }
 
-    if (drum === 'snare') {
-      const src = ctx.createBufferSource();
-      src.buffer = this.ensureNoiseBuffer(ctx);
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 1900;
-      bp.Q.value = 0.85;
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.5 * gain, now);
-      env.gain.exponentialRampToValueAtTime(0.001, now + 0.145);
-      src.connect(bp);
-      bp.connect(env);
-      env.connect(out);
-      src.start(now);
-      src.stop(now + 0.16);
+    out.live = 1;
 
-      const body = ctx.createOscillator();
-      const bEnv = ctx.createGain();
-      body.type = 'triangle';
-      body.frequency.setValueAtTime(215, now);
-      body.frequency.exponentialRampToValueAtTime(118, now + 0.075);
-      bEnv.gain.setValueAtTime(0.34 * gain, now);
-      bEnv.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-      body.connect(bEnv);
-      bEnv.connect(out);
-      body.start(now);
-      body.stop(now + 0.11);
-      return;
+    // Per-stem RMS in exact contract order: [drm, bas, voc, syn]
+    out.stems[0] = this.readStemRms(deck.analysers.drm);
+    out.stems[1] = this.readStemRms(deck.analysers.bas);
+    out.stems[2] = this.readStemRms(deck.analysers.voc);
+    out.stems[3] = this.readStemRms(deck.analysers.syn);
+
+    // Master FFT & 128-byte time-domain wave
+    analyser.getFloatFrequencyData(this.freqDbBuf);
+    analyser.getByteTimeDomainData(this.masterTimeBytes);
+    for (let i = 0; i < 128; i++) {
+      out.wave[i] = this.masterTimeBytes[i << 1];
     }
 
-    if (drum === 'hat') {
-      const src = ctx.createBufferSource();
-      src.buffer = this.ensureNoiseBuffer(ctx);
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 7600;
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.3 * gain, now);
-      env.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
-      src.connect(hp);
-      hp.connect(env);
-      env.connect(out);
-      src.start(now);
-      src.stop(now + 0.068);
-      return;
+    let subSum = 0;
+    let bassSum = 0;
+    let midSum = 0;
+    let highSum = 0;
+    let weightedBin = 0;
+    let totalMag = 0;
+    let flux = 0;
+
+    for (let i = 1; i < 96; i++) {
+      const db = this.freqDbBuf[i];
+      const mag = Number.isFinite(db) ? Math.pow(10, db / 20) : 0;
+      const diff = mag - this.prevMagBuf[i];
+      if (diff > 0 && i <= 64) flux += diff;
+      this.prevMagBuf[i] = mag;
+
+      weightedBin += i * mag;
+      totalMag += mag;
+
+      if (i === 1) subSum += mag;
+      if (i >= 1 && i <= 3) bassSum += mag;
+      if (i >= 4 && i <= 16) midSum += mag;
+      if (i >= 17 && i <= 64) highSum += mag;
     }
 
-    this.triggerNote(60, gain * 0.88, 0.24);
-    this.triggerNote(67, gain * 0.62, 0.22);
-    this.triggerNote(74, gain * 0.5, 0.2);
+    const sub = logBand(subSum);
+    const bass = logBand(bassSum / 3);
+    const mid = logBand(midSum / 13);
+    const high = logBand(highSum / 48);
+
+    out.bands[0] = sub;
+    out.bands[1] = bass;
+    out.bands[2] = mid;
+    out.bands[3] = high;
+
+    const subDelta = Math.max(0, sub - this.subAvg);
+    this.subAvg += (sub - this.subAvg) * (1 - Math.exp(-4.5 * dt));
+    const rawKick = clamp(subDelta * 4.0 + Math.max(0, sub - 0.72) * 1.2, 0, 1);
+    const kickLambda = rawKick > this.subKickEnv ? 52 : 10;
+    this.subKickEnv = rawKick + (this.subKickEnv - rawKick) * Math.exp(-kickLambda * dt);
+
+    const rawTrans = clamp(flux * 1.85, 0, 1);
+    const transLambda = rawTrans > this.transientEnv ? 60 : 13;
+    this.transientEnv = rawTrans + (this.transientEnv - rawTrans) * Math.exp(-transLambda * dt);
+
+    out.subKick = this.subKickEnv;
+    out.transient = this.transientEnv;
+    out.centroid = totalMag > 1e-6 ? clamp(weightedBin / totalMag / 64, 0, 1) : 0;
+
+    const time = this.currentOffset();
+    const dur = deck.duration > 0 ? deck.duration : 18;
+    out.time = time;
+    out.duration = dur;
+    out.progress = clamp(time / dur, 0, 1);
+    if (this.loopState.active) {
+      const span = Math.max(0.2, deck.loopEnd - deck.loopStart);
+      out.songPhase = clamp((time - deck.loopStart) / span, 0, 1);
+    } else {
+      out.songPhase = out.progress;
+    }
+  }
+
+  private readStemRms(analyser: AnalyserNode): number {
+    analyser.getFloatTimeDomainData(this.stemTimeBuf);
+    let sum = 0;
+    const len = this.stemTimeBuf.length;
+    for (let i = 0; i < len; i++) {
+      const s = this.stemTimeBuf[i];
+      sum += s * s;
+    }
+    return clamp(Math.sqrt(sum / len) * 4.4, 0, 1);
+  }
+
+  public peaks(stem?: Stem): Float32Array {
+    const id = this.track?.id;
+    if (!id) return EMPTY_PEAKS;
+    if (stem) {
+      const stemPeaks = this.peaksCache.get(`${id}:${STEM_ENDPOINT[stem]}`);
+      if (stemPeaks) return stemPeaks;
+    }
+    return this.peaksCache.get(`${id}:master`) ?? EMPTY_PEAKS;
   }
 
   public dispose() {
@@ -1383,76 +1390,6 @@ class Player {
     }
     this.playing = false;
     this.emit();
-  }
-
-  /** Real per-stem FFT RMS energy when playing, smooth harmonic pulse when muted/idle. */
-  public levels(clockSec: number): StemLevels {
-    const deck = this.activeDeck;
-    if (deck && this.ctx?.state === 'running' && this.playing && !this.muted) {
-      const readRms = (key: StemKey): number => {
-        const analyser = deck.analysers[key];
-        analyser.getFloatTimeDomainData(this.stemBuffer);
-        let sum = 0;
-        for (let i = 0; i < this.stemBuffer.length; i++) {
-          const s = this.stemBuffer[i];
-          sum += s * s;
-        }
-        const rms = Math.sqrt(sum / this.stemBuffer.length);
-        return Math.min(1, rms * 4.4);
-      };
-      return {
-        voc: readRms('voc'),
-        drm: readRms('drm'),
-        bas: readRms('bas'),
-        syn: readRms('syn'),
-      };
-    }
-
-    const beat = clockSec * 1.9;
-    const kick = Math.pow(0.5 + 0.5 * Math.cos(beat * Math.PI * 2), 6);
-    const pulse = (phase: number, speed: number) => 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(beat * speed + phase));
-    return {
-      voc: this.levelsState.voc * pulse(0.4, 1.3),
-      drm: this.levelsState.drm * Math.max(0.18, kick),
-      bas: this.levelsState.bas * pulse(1.7, 2.0),
-      syn: this.levelsState.syn * pulse(3.1, 0.9),
-    };
-  }
-
-  public progress(): { time: number; duration: number; ratio: number } {
-    const deck = this.activeDeck;
-    if (deck && this.ctx?.state === 'running' && this.playing && !this.muted && deck.duration > 0) {
-      const time = this.currentOffset();
-      return { time, duration: deck.duration, ratio: Math.min(1, Math.max(0, time / deck.duration)) };
-    }
-    const dur = this.track?.extractSeconds ?? 16;
-    const elapsed = Math.max(0, performance.now() / 1000 - this.idleEpoch);
-    let t: number;
-    if (this.loopState) {
-      const ls = this.loopState.start * dur;
-      const le = this.loopState.end * dur;
-      const span = Math.max(0.5, le - ls);
-      t = ls + ((((this.idleOffset + elapsed - ls) % span) + span) % span);
-    } else {
-      t = (this.idleOffset + elapsed) % dur;
-    }
-    return { time: t, duration: dur, ratio: Math.min(1, Math.max(0, t / dur)) };
-  }
-
-  public peaks(): Peaks {
-    const id = this.track?.id;
-    if (!id) {
-      return { master: null, stems: { voc: null, drm: null, bas: null, syn: null } };
-    }
-    return {
-      master: this.peaksCache.get(`${id}:master`) ?? null,
-      stems: {
-        voc: this.peaksCache.get(`${id}:vocals`) ?? null,
-        drm: this.peaksCache.get(`${id}:drums`) ?? null,
-        bas: this.peaksCache.get(`${id}:bass`) ?? null,
-        syn: this.peaksCache.get(`${id}:other`) ?? null,
-      },
-    };
   }
 }
 
