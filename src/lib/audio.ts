@@ -866,7 +866,7 @@ class Player {
     }
   }
 
-  public async resume(explicitUserToggle = true): Promise<boolean> {
+  private async resume(explicitUserToggle = true): Promise<boolean> {
     if (explicitUserToggle) {
       this.muted = false;
       this.armed = true;
@@ -888,24 +888,62 @@ class Player {
     if (this.masterGain) {
       const mg = this.masterGain.gain;
       mg.cancelScheduledValues(now);
-      mg.setValueCurveAtTime(curveSin(Math.max(0.22, mg.value), 1), now, FADE_IN_S);
+      mg.setValueCurveAtTime(curveSin(Math.max(0.2, mg.value), 1), now, FADE_IN_S);
     }
 
-    if (!this.activeDeck && this.track) {
+    if (this.track) {
       const buffers = this.getCachedBuffers(this.track.id);
       if (buffers) {
-        const deck = this.createDeck(this.track.id, buffers, this.idleOffset);
+        const deck = this.createDeck(this.track.id, buffers, this.pausedOffset);
         if (deck) {
           this.mountDeck(deck, FADE_IN_S);
           return true;
         }
       }
-      void this.loadTrack(this.track, false);
-    } else if (this.activeDeck) {
-      this.playing = true;
-      this.emit();
+      void this.loadTrack(this.track, true);
+      return true;
     }
-    return true;
+    return false;
+  }
+
+  private pause() {
+    this.pausedOffset = this.currentOffset();
+    this.muted = true;
+    this.playing = false;
+    const ctx = this.ctx;
+    if (ctx && this.masterGain) {
+      const now = ctx.currentTime;
+      const mg = this.masterGain.gain;
+      const cur = Math.max(0, mg.value);
+      mg.cancelScheduledValues(now);
+      if (cur > 0.001) {
+        mg.setValueCurveAtTime(curveCos(cur, 0), now, FADE_PAUSE_S);
+      } else {
+        mg.setValueAtTime(0, now);
+      }
+    }
+    if (this.activeDeck) {
+      this.fadeOutAndDispose(this.activeDeck, FADE_PAUSE_S);
+      this.activeDeck = null;
+    }
+    this.emit();
+  }
+
+  public togglePlay(): boolean {
+    if (this.muted || !this.playing) {
+      void this.resume(true);
+      return true;
+    }
+    this.pause();
+    return false;
+  }
+
+  public setPlaying(next: boolean) {
+    if (next) {
+      void this.resume(true);
+    } else if (this.playing || !this.muted) {
+      this.pause();
+    }
   }
 
   public mute() {
@@ -937,31 +975,65 @@ class Player {
     return false;
   }
 
-  /** Click-free real seek inside the 16s extract; clears loop if seeking outside it. */
   public seek(ratio: number, autoPlay = true) {
-    const clamped = Math.max(0, Math.min(0.992, ratio));
-    if (this.loopState && (clamped < this.loopState.start - 0.005 || clamped > this.loopState.end + 0.005)) {
-      this.loopState = null;
+    const clamped = clamp(ratio, 0, 0.992);
+    if (
+      this.loopState.active &&
+      (clamped < this.loopState.start - 0.005 || clamped > this.loopState.end + 0.005)
+    ) {
+      this.loopState = { start: 0, end: 1, active: false };
     }
-    const dur = this.activeDeck?.duration ?? this.track?.extractSeconds ?? 16;
+    const dur = this.activeDeck?.duration ?? this.track?.extractSeconds ?? 18;
     const targetSec = clamped * dur;
-
-    this.idleOffset = targetSec;
-    this.idleEpoch = performance.now() / 1000;
+    this.pausedOffset = targetSec;
 
     if (autoPlay && (this.muted || !this.playing)) {
       this.muted = false;
       this.armed = true;
       void this.resume(true);
+      return;
     }
 
-    if (!this.ctx || !this.track) return;
+    if (!this.ctx || !this.track) {
+      this.emit();
+      return;
+    }
     const buffers = this.getCachedBuffers(this.track.id);
-    if (!buffers || this.ctx.state !== 'running' || this.muted) return;
+    if (!buffers || this.ctx.state !== 'running' || this.muted || !this.playing) {
+      this.emit();
+      return;
+    }
 
     const deck = this.createDeck(this.track.id, buffers, targetSec);
     if (deck) {
       this.mountDeck(deck, SEEK_FADE_S);
+    }
+  }
+
+  /** Real playbackRate scratch/scrub clamped [0.25, 2.2], smoothly settling back to 1.0 on release. */
+  public setRate(rate: number) {
+    const next = clamp(rate, RATE_MIN, RATE_MAX);
+    this.targetRate = next;
+    this.rateSetAt = typeof performance !== 'undefined' ? performance.now() : 0;
+
+    const deck = this.activeDeck;
+    const ctx = this.ctx;
+    if (!deck || !ctx) return;
+
+    const now = ctx.currentTime;
+    const elapsed = Math.max(0, now - deck.rateChangedAt);
+    deck.posAtRateChange = this.advanceOffset(deck, deck.posAtRateChange, elapsed * deck.rate);
+    deck.rateChangedAt = now;
+    deck.rate = next;
+
+    const tau = Math.abs(next - 1) < 0.005 ? 0.065 : 0.022;
+    for (const src of deck.sources) {
+      try {
+        src.playbackRate.cancelScheduledValues(now);
+        src.playbackRate.setTargetAtTime(next, now, tau);
+      } catch {
+        // ignore
+      }
     }
   }
 
