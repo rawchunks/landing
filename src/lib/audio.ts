@@ -1037,25 +1037,57 @@ class Player {
     }
   }
 
-  /** Sets or clears a live loop selection (ratios 0..1) on the active extract. */
-  public setLoop(startRatio: number | null, endRatio: number | null) {
-    if (startRatio === null || endRatio === null) {
-      this.loopState = null;
+  public toggleStem(stem: Stem) {
+    if (this.solo !== null) {
+      if (this.solo === stem) {
+        this.solo = null;
+      } else {
+        for (const k of STEMS) {
+          this.stemsMuted[k] = k !== this.solo && k !== stem;
+        }
+        this.solo = null;
+      }
     } else {
-      const a = Math.max(0, Math.min(0.95, Math.min(startRatio, endRatio)));
-      const b = Math.max(a + 0.05, Math.min(1, Math.max(startRatio, endRatio)));
-      this.loopState = { start: a, end: b };
+      this.stemsMuted[stem] = !this.stemsMuted[stem];
     }
+    if (this.activeDeck) {
+      this.applyDeckStems(this.activeDeck, FADE_PAUSE_S);
+    }
+    this.emit();
+  }
 
+  public soloStem(stem: Stem) {
+    this.solo = this.solo === stem ? null : stem;
+    if (this.activeDeck) {
+      this.applyDeckStems(this.activeDeck, FADE_PAUSE_S);
+    }
+    this.emit();
+  }
+
+  public setLoop(start: number, end: number) {
+    const a = clamp(Math.min(start, end), 0, 0.94);
+    const b = clamp(Math.max(start, end), a + 0.06, 1);
+    this.loopState = { start: a, end: b, active: true };
+    this.applyLoopToDeck();
+    this.emit();
+  }
+
+  public clearLoop() {
+    if (!this.loopState.active) return;
+    this.loopState = { start: 0, end: 1, active: false };
+    this.applyLoopToDeck();
+    this.emit();
+  }
+
+  private applyLoopToDeck() {
     const deck = this.activeDeck;
     if (!deck || !this.ctx) return;
-
     const cur = this.currentOffset();
     const { loopStart, loopEnd } = this.loopBounds(deck.duration);
     deck.loopStart = loopStart;
     deck.loopEnd = loopEnd;
-    deck.offsetAtStart = cur;
-    deck.startedAt = this.ctx.currentTime;
+    deck.posAtRateChange = cur;
+    deck.rateChangedAt = this.ctx.currentTime;
 
     for (const src of deck.sources) {
       try {
@@ -1065,8 +1097,7 @@ class Player {
         // ignore
       }
     }
-
-    if (this.loopState && (cur < loopStart || cur >= loopEnd - 0.08)) {
+    if (this.loopState.active && (cur < loopStart || cur >= loopEnd - 0.06)) {
       this.seek(this.loopState.start, false);
     }
   }
@@ -1076,10 +1107,14 @@ class Player {
   }
 
   public setMixer(patch: Partial<Mixer>) {
-    this.mixerState = { ...this.mixerState, ...patch };
+    this.mixerState = {
+      cutoff: patch.cutoff !== undefined ? clamp(patch.cutoff, 0, 1) : this.mixerState.cutoff,
+      drive: patch.drive !== undefined ? clamp(patch.drive, 0, 1) : this.mixerState.drive,
+    };
     if (this.activeDeck) {
-      this.applyDeckDsp(this.activeDeck, 0.09);
+      this.applyDeckDsp(this.activeDeck, 0.065);
     }
+    this.emit();
   }
 
   public resetMixer() {
