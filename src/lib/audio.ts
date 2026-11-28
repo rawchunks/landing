@@ -1,8 +1,22 @@
-import type { EngineMode, StageId, StemKey, ToolId } from '../anatomy/model';
 import { extractUrl, type SeparatedStem, type Track } from './catalog';
 
+export type Chapter = 'signal' | 'create' | 'stems' | 'studio' | 'direct' | 'own';
+export const CHAPTERS: readonly Chapter[] = ['signal', 'create', 'stems', 'studio', 'direct', 'own'] as const;
+
+export type Stem = 'voc' | 'drm' | 'bas' | 'syn';
+export const STEMS: readonly Stem[] = ['voc', 'drm', 'bas', 'syn'] as const;
+
 export type SectionId = 'hero' | 'studio' | 'build';
-export type Drum = 'kick' | 'snare' | 'clap' | 'hat' | 'perc';
+
+export type Drum = 'kick' | 'snare' | 'hat' | 'synth';
+export type Tick = 'switch' | 'latch' | 'skip' | 'tap';
+
+export interface Levels {
+  voc: number;
+  drm: number;
+  bas: number;
+  syn: number;
+}
 
 export interface StemLevels {
   voc: number;
@@ -14,42 +28,46 @@ export interface StemLevels {
 export interface Loop {
   start: number;
   end: number;
+  active: boolean;
+}
+
+export interface Telemetry {
+  stems: Float32Array;
+  bands: Float32Array;
+  subKick: number;
+  transient: number;
+  centroid: number;
+  wave: Uint8Array;
+  songPhase: number;
+  live: number;
+  progress: number;
+  time: number;
+  duration: number;
+}
+
+export interface State {
+  armed: boolean;
+  playing: boolean;
+  loading: boolean;
+  muted: boolean;
+  separated: boolean;
+  stemCount: number;
+  trackId: string | null;
+  stemsMuted: Record<Stem, boolean>;
+  solo: Stem | null;
+  mixer: Mixer;
+  loop: Loop;
+  peaksVersion: number;
 }
 
 export interface Mixer {
-  trimDb: number;
-  eqOn: boolean;
-  bassDb: number;
-  midDb: number;
-  highDb: number;
-  fltOn: boolean;
-  filterHz: number;
-  filterQ: number;
-  drvOn: boolean;
+  cutoff: number;
   drive: number;
-  dlyOn: boolean;
-  delayMix: number;
-  delayTime: number;
-  pan: number;
-  hum: boolean;
 }
 
 export const DEFAULT_MIXER: Mixer = {
-  trimDb: 0,
-  eqOn: true,
-  bassDb: 0,
-  midDb: 0,
-  highDb: 0,
-  fltOn: true,
-  filterHz: 20000,
-  filterQ: 0.8,
-  drvOn: false,
-  drive: 0.35,
-  dlyOn: false,
-  delayMix: 0.24,
-  delayTime: 0.25,
-  pan: 0,
-  hum: false,
+  cutoff: 1,
+  drive: 0,
 };
 
 export interface Peaks {
@@ -75,7 +93,26 @@ const XFADE_SECTION_S = 0.42;
 const SEEK_FADE_S = 0.028;
 const AMBIENT_GAIN = 0.26;
 const ACTIVE_GAIN = 0.88;
-const PEAK_BARS = 96;
+
+export const PEAK_BARS = 64;
+
+export function createTelemetry(): Telemetry {
+  const wave = new Uint8Array(128);
+  wave.fill(128);
+  return {
+    stems: new Float32Array(4),
+    bands: new Float32Array(4),
+    subKick: 0,
+    transient: 0,
+    centroid: 0,
+    wave,
+    songPhase: 0,
+    live: 0,
+    progress: 0,
+    time: 0,
+    duration: 18,
+  };
+}
 
 const STEM_KEYS: readonly StemKey[] = ['voc', 'drm', 'bas', 'syn'];
 const STEM_ENDPOINT: Record<StemKey, SeparatedStem> = {
