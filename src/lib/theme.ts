@@ -40,6 +40,7 @@ export const BRANDING = {
   siteUrl: 'https://rawchunks.space',
   githubUrl: 'https://github.com/rawchunks',
   docsUrl: 'https://docs.rawchunks.space',
+  blogUrl: '/blog',
 };
 
 export const SPACING = {

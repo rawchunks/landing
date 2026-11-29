@@ -1,119 +1,178 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BRANDING } from '../lib/theme';
 import { useStudio } from '../lib/studio';
-import { Button } from './button';
+import type { Chapter } from '../lib/audio';
 
-export const Header = ({ onNavClick }: { onNavClick?: (target: string) => void }) => {
+interface Props {
+  onJump: (chapter: Chapter) => void;
+}
+
+export const Header: React.FC<Props> = ({ onJump }) => {
   const [open, setOpen] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
-  const { paused, reduced, audio, toggleMotion, toggleAudio } = useStudio();
+  const [compactLogo, setCompactLogo] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 439px)').matches : false,
+  );
+  const [mobileNav, setMobileNav] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 820px)').matches : false,
+  );
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const { playing, paused, reduced, togglePlay, togglePaused, playTick } = useStudio();
+
+  useEffect(() => {
+    const mqLogo = window.matchMedia('(max-width: 439px)');
+    const mqNav = window.matchMedia('(max-width: 820px)');
+    const syncLogo = () => setCompactLogo(mqLogo.matches);
+    const syncNav = () => {
+      setMobileNav(mqNav.matches);
+      if (!mqNav.matches) setOpen(false);
+    };
+    syncLogo();
+    syncNav();
+    mqLogo.addEventListener('change', syncLogo);
+    mqNav.addEventListener('change', syncNav);
+    return () => {
+      mqLogo.removeEventListener('change', syncLogo);
+      mqNav.removeEventListener('change', syncNav);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    const dismiss = (event: KeyboardEvent) => {
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpen(false);
-        toggle.current?.focus();
+        toggleRef.current?.focus();
       }
     };
-    window.addEventListener('keydown', dismiss);
-    return () => window.removeEventListener('keydown', dismiss);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const audioLive = audio.playing;
+  const handleAudioClick = () => {
+    playTick('switch');
+    togglePlay();
+  };
+
+  const handleMotionClick = () => {
+    playTick('latch');
+    togglePaused();
+  };
+
+  const navHidden = mobileNav && !open;
 
   return (
-    <header className="header">
+    <header className="header" data-ui>
       <a
-        href="#hero"
+        href="#signal"
         className="brand-home"
         aria-label="Rawchunks home"
         onClick={(event) => {
-          if (onNavClick) {
-            event.preventDefault();
-            onNavClick('hero');
-          }
+          event.preventDefault();
           setOpen(false);
+          onJump('signal');
         }}
       >
-        <img src="/logo.svg" alt="Rawchunks" className="landing-brand-logo" width="590" height="88" />
+        {compactLogo ? (
+          <span className="brand-compact">
+            <img
+              src="/brand-assets/previews/icon.webp"
+              alt=""
+              width="26"
+              height="26"
+              decoding="async"
+              className="brand-icon"
+            />
+            <span className="brand-word">RAWCHUNKS</span>
+          </span>
+        ) : (
+          <img
+            src="/brand-assets/previews/rawchunks-logo-color-dark.webp"
+            alt="Rawchunks"
+            width="1180"
+            height="176"
+            decoding="async"
+            className="brand-logo"
+          />
+        )}
       </a>
 
       <nav
-        onClick={(event) => {
-          const link = (event.target as HTMLElement).closest('a[href^="#"]');
-          if (link && onNavClick) {
-            event.preventDefault();
-            onNavClick(link.getAttribute('href')!.slice(1));
-          }
-        }}
         id="site-nav"
         className={`site-nav ${open ? 'is-open' : ''}`}
         aria-label="Main navigation"
+        aria-hidden={navHidden || undefined}
+        inert={navHidden}
       >
-        <a href="#studio" onClick={() => setOpen(false)}>Studio</a>
-        <a href="#build" onClick={() => setOpen(false)}>Build</a>
         <a href={`${BRANDING.appUrl}/market`} onClick={() => setOpen(false)}>Market</a>
-        <a href={BRANDING.githubUrl}>GitHub</a>
-        <Button size="sm" href={BRANDING.appUrl}>Launch app</Button>
+        <a href={BRANDING.docsUrl} onClick={() => setOpen(false)}>Docs</a>
+        <a href={BRANDING.blogUrl} onClick={() => setOpen(false)}>Blog</a>
+        <a href={BRANDING.githubUrl} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>GitHub</a>
+        <a href={BRANDING.appUrl} className="nav-studio" onClick={() => setOpen(false)}>
+          Studio <span aria-hidden="true">↗</span>
+        </a>
       </nav>
 
-      <div className="header-icons">
+      <div className="header-controls">
         <button
           type="button"
-          className={`icon-btn ${audioLive ? 'is-live' : ''}`}
-          onClick={toggleAudio}
-          title={audioLive ? 'Mute audio' : 'Play live Market audio'}
-          aria-label={audioLive ? 'Mute audio' : 'Play live Market audio'}
+          className={`chrome-btn ${playing ? 'is-live' : ''}`}
+          onClick={handleAudioClick}
+          title={playing ? 'Mute audio' : 'Play audio'}
+          aria-label={playing ? 'Mute audio' : 'Play audio'}
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M11 5L6 9H2v6h4l5 4V5z" />
-            {audioLive ? (
-              <>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </>
-            ) : (
-              <path d="M22 9l-6 6M16 9l6 6" />
-            )}
-          </svg>
+          <span
+            className={`eq ${playing && !paused && !reduced ? 'is-moving' : ''}`}
+            aria-hidden="true"
+          >
+            <i />
+            <i />
+            <i />
+          </span>
         </button>
 
         {!reduced && (
           <button
             type="button"
-            className={`icon-btn ${paused ? 'is-paused' : ''}`}
-            onClick={toggleMotion}
+            className={`chrome-btn ${paused ? 'is-paused' : ''}`}
+            onClick={handleMotionClick}
             title={paused ? 'Play motion' : 'Pause motion'}
             aria-label={paused ? 'Play motion' : 'Pause motion'}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              {paused ? (
-                <path d="M7 5l13 7-13 7V5z" />
-              ) : (
-                <>
-                  <rect x="6" y="5" width="4" height="14" />
-                  <rect x="14" y="5" width="4" height="14" />
-                </>
-              )}
-            </svg>
+            {paused ? (
+              <svg
+                className="play-glyph"
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M2 1.5l9 4.5-9 4.5V1.5z" />
+              </svg>
+            ) : (
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <rect x="2" y="1.5" width="3" height="9" />
+                <rect x="7" y="1.5" width="3" height="9" />
+              </svg>
+            )}
           </button>
         )}
 
         <button
-          ref={toggle}
-          className="menu-toggle"
+          ref={toggleRef}
           type="button"
+          className="chrome-btn menu-toggle"
           aria-expanded={open}
           aria-controls="site-nav"
           aria-label={open ? 'Close menu' : 'Open menu'}
-          onClick={() => setOpen(!open)}
+          onClick={() => setOpen((prev) => !prev)}
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
           </svg>
         </button>
       </div>
+      <div className="header-progress" aria-hidden="true" />
     </header>
   );
 };
