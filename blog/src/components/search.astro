@@ -1,0 +1,147 @@
+---
+import { href } from '../lib/site';
+const searchUrl = href('search.json');
+---
+
+<dialog
+  id="blog-search"
+  class="search-dialog"
+  closedby="any"
+  aria-labelledby="search-title"
+  data-index={searchUrl}
+>
+  <form method="dialog" class="search-head">
+    <label id="search-title" for="search-field" class="eyebrow">Search</label>
+    <input
+      id="search-field"
+      class="search-input"
+      type="search"
+      placeholder="Search stories, topics, authors..."
+      autocomplete="off"
+    />
+    <button type="submit" class="search-close" aria-label="Close search">ESC</button>
+  </form>
+  <div id="search-results" class="search-results" role="region" aria-live="polite">
+    <p class="search-empty">Type to search stories.</p>
+  </div>
+</dialog>
+
+<script is:inline>
+  (() => {
+    const dialog = document.getElementById('blog-search');
+    const input = document.getElementById('search-field');
+    const results = document.getElementById('search-results');
+    if (!(dialog instanceof HTMLDialogElement) || !(input instanceof HTMLInputElement) || !results) return;
+
+    let items = null;
+    let loading = false;
+
+    const formatHitDate = (iso) => {
+      if (!iso) return '';
+      const parsed = new Date(iso);
+      if (Number.isNaN(parsed.getTime())) return '';
+      return new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(parsed);
+    };
+
+    const loadIndex = async () => {
+      if (items || loading) return;
+      loading = true;
+      try {
+        const res = await fetch(dialog.dataset.index || '/blog/search.json');
+        if (!res.ok) throw new Error('unavailable');
+        const data = await res.json();
+        items = Array.isArray(data?.items) ? data.items : [];
+      } catch {
+        items = [];
+      } finally {
+        loading = false;
+      }
+    };
+
+    const renderMatches = (query) => {
+      const clean = query.trim().toLowerCase();
+      if (!clean) {
+        results.innerHTML = '<p class="search-empty">Type to search stories.</p>';
+        return;
+      }
+      const list = Array.isArray(items) ? items : [];
+      const hits = list.filter((item) =>
+        `${item.title} ${item.description} ${(item.tags || []).join(' ')} ${item.author || ''}`
+          .toLowerCase()
+          .includes(clean),
+      );
+      if (!hits.length) {
+        results.innerHTML = '<p class="search-empty">No matching stories.</p>';
+        return;
+      }
+      results.innerHTML = '';
+      for (const hit of hits.slice(0, 6)) {
+        const a = document.createElement('a');
+        a.className = 'search-hit';
+        a.href = hit.url;
+        const metaParts = [];
+        if (Array.isArray(hit.tags) && hit.tags[0]) metaParts.push(`#${hit.tags[0]}`);
+        const dateLabel = formatHitDate(hit.date);
+        if (dateLabel) metaParts.push(dateLabel);
+        if (metaParts.length) {
+          const meta = document.createElement('span');
+          meta.className = 'search-hit-meta';
+          meta.textContent = metaParts.join(' · ');
+          a.append(meta);
+        }
+        const title = document.createElement('strong');
+        title.textContent = hit.title;
+        const desc = document.createElement('p');
+        desc.textContent = hit.description;
+        a.append(title, desc);
+        results.append(a);
+      }
+    };
+
+    const openDialog = () => {
+      if (!dialog.open) dialog.showModal();
+      input.focus();
+      void loadIndex().then(() => {
+        if (input.value.trim()) renderMatches(input.value);
+      });
+    };
+
+    document.querySelectorAll('[data-search-open]').forEach((btn) => {
+      btn.addEventListener('click', openDialog);
+    });
+
+    window.addEventListener('keydown', (event) => {
+      const target = event.target;
+      const typing =
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((event.key === '/' && !typing) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
+        event.preventDefault();
+        openDialog();
+      }
+    });
+
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dialog.addEventListener('click', (event) => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const inside =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!inside) dialog.close();
+      });
+    }
+
+    input.addEventListener('input', async () => {
+      if (!items) await loadIndex();
+      renderMatches(input.value);
+    });
+  })();
+</script>

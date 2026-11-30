@@ -1,0 +1,405 @@
+---
+import Base from '../layouts/base.astro';
+import Card from '../components/card.astro';
+import { SITE, absolute, href } from '../lib/site';
+import { authors, formatDate, list, slugify, topics } from '../lib/posts';
+import { indexGraph } from '../lib/schema';
+
+const allPosts = await list();
+const allTopics = topics(allPosts);
+const allAuthors = authors(allPosts);
+
+const initialTopic = slugify(Astro.url.searchParams.get('topic') || '');
+const initialAuthor = (Astro.url.searchParams.get('author') || '').trim().toLowerCase();
+const initialSort = Astro.url.searchParams.get('sort') || 'latest';
+const initialQuery = (Astro.url.searchParams.get('q') || '').trim();
+const initialView = Astro.url.searchParams.get('view') === 'list' ? 'list' : 'grid';
+
+let posts = allPosts;
+if (initialTopic) {
+  posts = posts.filter((p) => p.tags.some((t) => slugify(t) === initialTopic));
+}
+if (initialAuthor) {
+  posts = posts.filter((p) => p.author.handle.toLowerCase() === initialAuthor);
+}
+if (initialQuery) {
+  const needle = initialQuery.toLowerCase();
+  posts = posts.filter((p) =>
+    `${p.title} ${p.description} ${p.tags.join(' ')} ${p.author.name}`.toLowerCase().includes(needle),
+  );
+}
+if (initialSort === 'oldest') {
+  posts = [...posts].sort((a, b) => a.published.getTime() - b.published.getTime());
+} else if (initialSort === 'quick') {
+  posts = [...posts].sort((a, b) => a.readingMinutes - b.readingMinutes || b.published.getTime() - a.published.getTime());
+}
+
+const isFiltered = Boolean(initialTopic || initialAuthor || initialQuery || initialSort !== 'latest');
+const leadPost = !isFiltered && posts.length > 0 ? (posts.find((p) => p.featured) ?? posts[0]) : null;
+const remaining = leadPost ? posts.filter((p) => p.slug !== leadPost.slug) : posts;
+const gridPosts = remaining.slice(0, 6);
+const archivePosts = remaining.slice(6);
+const schema = indexGraph(allPosts);
+---
+
+<Base
+  title={SITE.title}
+  description={SITE.description}
+  canonical={SITE.url}
+  image={absolute('og/index.png')}
+  schema={schema}
+  markdownUrl={absolute('llms.txt')}
+  active="blog"
+>
+  <section class="index-masthead">
+    <div class="masthead-copy">
+      <div class="masthead-kicker">
+        <span class="eyebrow">Journal</span>
+        {allPosts.length > 0 && (
+          <>
+            <span class="masthead-sep" aria-hidden="true">/</span>
+            <span class="masthead-count">
+              <span class="count-num">{allPosts.length}</span>
+              <span class="count-label">{allPosts.length === 1 ? 'Story' : 'Stories'}</span>
+            </span>
+          </>
+        )}
+      </div>
+      <h1>Rawchunks Blog</h1>
+      <p class="index-lede">
+        Production notes, multitrack stem workflows, licensing, and open music engineering.
+      </p>
+    </div>
+  </section>
+
+  {allPosts.length > 0 && (
+    <section class="discovery-bar" aria-label="Filter stories">
+      {allTopics.length > 0 && (
+        <div class="topic-ribbon" role="group" aria-label="Topics">
+          <a
+            class="pill"
+            href={href()}
+            data-filter-topic=""
+            aria-current={!initialTopic ? 'page' : undefined}
+          >
+            All <span class="pill-count">{allPosts.length}</span>
+          </a>
+          {allTopics.map((topic) => (
+            <a
+              class="pill"
+              href={href(`topic/${topic.slug}`)}
+              data-filter-topic={topic.slug}
+              aria-current={initialTopic === topic.slug ? 'page' : undefined}
+            >
+              #{topic.label} <span class="pill-count">{topic.count}</span>
+            </a>
+          ))}
+        </div>
+      )}
+
+      <div class="controls-row">
+        <label class="inline-search" aria-label="Filter by keyword">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+          <input
+            type="search"
+            id="feed-search"
+            value={initialQuery}
+            placeholder="Filter stories..."
+            autocomplete="off"
+          />
+        </label>
+
+        <div class="control-group">
+          {allAuthors.length > 1 && (
+            <select id="feed-author" class="control-select" aria-label="Filter by author">
+              <option value="">All authors</option>
+              {allAuthors.map((author) => (
+                <option value={author.handle.toLowerCase()} selected={initialAuthor === author.handle.toLowerCase()}>
+                  {author.name} ({author.postCount})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select id="feed-sort" class="control-select" aria-label="Sort stories">
+            <option value="latest" selected={initialSort === 'latest'}>Latest</option>
+            <option value="oldest" selected={initialSort === 'oldest'}>Oldest</option>
+            <option value="quick" selected={initialSort === 'quick'}>Quick reads</option>
+          </select>
+
+          <div class="view-toggle" role="group" aria-label="Layout view">
+            <button
+              type="button"
+              class="view-btn"
+              data-view-set="grid"
+              aria-pressed={initialView === 'grid' ? 'true' : 'false'}
+              title="Card grid"
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              class="view-btn"
+              data-view-set="list"
+              aria-pressed={initialView === 'list' ? 'true' : 'false'}
+              title="Archive list"
+            >
+              List
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  )}
+
+  {allPosts.length === 0 ? (
+    <section class="calm-empty" aria-label="Published stories">
+      <h2>No stories yet.</h2>
+      <p>New writing on music production, stems, and open audio will appear here.</p>
+    </section>
+  ) : (
+    <div id="feed-root" data-view={initialView}>
+      {leadPost && (
+        <section class="lead-section" data-lead-section>
+          <article class="lead-card">
+            {leadPost.cover ? (
+              <a class="lead-media" href={href(leadPost.slug)}>
+                <img
+                  src={leadPost.cover}
+                  alt={leadPost.coverAlt ?? leadPost.title}
+                  width="1200"
+                  height="675"
+                  fetchpriority="high"
+                />
+              </a>
+            ) : (
+              <a class="lead-plate" href={href(leadPost.slug)} aria-label={leadPost.title}>
+                <span class="plate-tag">{leadPost.tags[0] ?? 'Featured'}</span>
+                <div class="plate-frame" aria-hidden="true">
+                  <span class="plate-folio">{formatDate(leadPost.published)}</span>
+                  <span class="plate-rule"></span>
+                  <span class="plate-read">{leadPost.readingMinutes} min</span>
+                </div>
+              </a>
+            )}
+            <div class="lead-body">
+              <div class="post-meta-row">
+                {leadPost.tags[0] && (
+                  <a class="topic-badge" href={href(`topic/${slugify(leadPost.tags[0])}`)}>
+                    {leadPost.tags[0]}
+                  </a>
+                )}
+                <time datetime={leadPost.published.toISOString()}>{formatDate(leadPost.published)}</time>
+                <span>{leadPost.readingMinutes} min read</span>
+              </div>
+              <h2>
+                <a href={href(leadPost.slug)}>{leadPost.title}</a>
+              </h2>
+              <p class="lead-excerpt">{leadPost.description}</p>
+              <div class="lead-foot">
+                <a class="author-inline" href={href(`author/${encodeURIComponent(leadPost.author.handle)}`)}>
+                  {leadPost.author.avatar ? (
+                    <img
+                      src={leadPost.author.avatar}
+                      alt={leadPost.author.name}
+                      class="author-avatar-sm"
+                      width="24"
+                      height="24"
+                    />
+                  ) : (
+                    <span class="author-avatar-fallback" aria-hidden="true">
+                      {leadPost.author.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span>{leadPost.author.name}</span>
+                </a>
+                <a class="read-more-link" href={href(leadPost.slug)}>Read story →</a>
+              </div>
+            </div>
+          </article>
+        </section>
+      )}
+
+      <section class="stories-section" aria-label="Stories">
+        <div id="stories-grid" class="post-grid" data-view-grid>
+          {(leadPost ? gridPosts : posts).map((post, idx) => (
+            <Card post={post} lead={!leadPost && idx === 0} />
+          ))}
+        </div>
+
+        <div id="stories-list" class="archive-ledger" data-view-list hidden={initialView !== 'list'}>
+          {posts.map((post) => (
+            <article
+              class="ledger-row"
+              data-ledger-story
+              data-title={post.title.toLowerCase()}
+              data-desc={post.description.toLowerCase()}
+              data-tags={post.tags.map(slugify).join(',')}
+              data-author={post.author.handle.toLowerCase()}
+              data-date={post.published.getTime()}
+              data-read={post.readingMinutes}
+            >
+              <time class="ledger-date" datetime={post.published.toISOString()}>
+                {formatDate(post.published)}
+              </time>
+              <div class="ledger-main">
+                <a class="ledger-title" href={href(post.slug)}>{post.title}</a>
+                <p class="ledger-desc">{post.description}</p>
+              </div>
+              <div class="ledger-meta">
+                {post.tags[0] && (
+                  <a class="tag-chip" href={href(`topic/${slugify(post.tags[0])}`)}>#{post.tags[0]}</a>
+                )}
+                <a class="ledger-author" href={href(`author/${encodeURIComponent(post.author.handle)}`)}>
+                  {post.author.name}
+                </a>
+                <span class="ledger-read">{post.readingMinutes} min</span>
+              </div>
+            </article>
+          ))}
+        </div>
+
+        <p id="filter-empty" class="calm-empty-inline" hidden={posts.length > 0}>
+          No stories match the current filter.
+        </p>
+      </section>
+
+      {archivePosts.length > 0 && (
+        <section class="archive-section" data-archive-section aria-labelledby="archive-heading">
+          <div class="section-bar">
+            <h2 id="archive-heading">Previous articles</h2>
+            <span class="section-count">{archivePosts.length} archived</span>
+          </div>
+          <div class="archive-ledger">
+            {archivePosts.map((post) => (
+              <article class="ledger-row">
+                <time class="ledger-date" datetime={post.published.toISOString()}>
+                  {formatDate(post.published)}
+                </time>
+                <div class="ledger-main">
+                  <a class="ledger-title" href={href(post.slug)}>{post.title}</a>
+                  <p class="ledger-desc">{post.description}</p>
+                </div>
+                <div class="ledger-meta">
+                  {post.tags[0] && (
+                    <a class="tag-chip" href={href(`topic/${slugify(post.tags[0])}`)}>#{post.tags[0]}</a>
+                  )}
+                  <a class="ledger-author" href={href(`author/${encodeURIComponent(post.author.handle)}`)}>
+                    {post.author.name}
+                  </a>
+                  <span class="ledger-read">{post.readingMinutes} min</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  )}
+</Base>
+
+<script is:inline>
+  (() => {
+    const root = document.getElementById('feed-root');
+    if (!root) return;
+    const searchInput = document.getElementById('feed-search');
+    const authorSelect = document.getElementById('feed-author');
+    const sortSelect = document.getElementById('feed-sort');
+    const grid = document.getElementById('stories-grid');
+    const list = document.getElementById('stories-list');
+    const emptyMsg = document.getElementById('filter-empty');
+    const leadSection = document.querySelector('[data-lead-section]');
+    const archiveSection = document.querySelector('[data-archive-section]');
+    const topicLinks = Array.from(document.querySelectorAll('[data-filter-topic]'));
+    const viewButtons = Array.from(document.querySelectorAll('[data-view-set]'));
+
+    let activeTopic = new URLSearchParams(window.location.search).get('topic') || '';
+    let activeView = root.getAttribute('data-view') || 'grid';
+
+    const syncUrl = () => {
+      const url = new URL(window.location.href);
+      const q = searchInput instanceof HTMLInputElement ? searchInput.value.trim() : '';
+      const author = authorSelect instanceof HTMLSelectElement ? authorSelect.value : '';
+      const sort = sortSelect instanceof HTMLSelectElement ? sortSelect.value : 'latest';
+      if (activeTopic) url.searchParams.set('topic', activeTopic); else url.searchParams.delete('topic');
+      if (author) url.searchParams.set('author', author); else url.searchParams.delete('author');
+      if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+      if (sort && sort !== 'latest') url.searchParams.set('sort', sort); else url.searchParams.delete('sort');
+      if (activeView === 'list') url.searchParams.set('view', 'list'); else url.searchParams.delete('view');
+      window.history.replaceState({}, '', url.toString());
+    };
+
+    const apply = () => {
+      const q = searchInput instanceof HTMLInputElement ? searchInput.value.trim().toLowerCase() : '';
+      const author = authorSelect instanceof HTMLSelectElement ? authorSelect.value.toLowerCase() : '';
+      const sort = sortSelect instanceof HTMLSelectElement ? sortSelect.value : 'latest';
+      const filtering = Boolean(activeTopic || author || q || sort !== 'latest' || activeView === 'list');
+
+      if (leadSection instanceof HTMLElement) leadSection.hidden = filtering;
+      if (archiveSection instanceof HTMLElement) archiveSection.hidden = filtering;
+      if (grid instanceof HTMLElement) grid.hidden = activeView === 'list';
+      if (list instanceof HTMLElement) list.hidden = activeView !== 'list';
+
+      const container = activeView === 'list' ? list : grid;
+      if (!container) return;
+      const selector = activeView === 'list' ? '[data-ledger-story]' : '[data-story]';
+      const nodes = Array.from(container.querySelectorAll(selector));
+
+      nodes.sort((a, b) => {
+        if (sort === 'oldest') return Number(a.getAttribute('data-date')) - Number(b.getAttribute('data-date'));
+        if (sort === 'quick') return Number(a.getAttribute('data-read')) - Number(b.getAttribute('data-read'));
+        return Number(b.getAttribute('data-date')) - Number(a.getAttribute('data-date'));
+      });
+
+      let visible = 0;
+      for (const el of nodes) {
+        const tags = (el.getAttribute('data-tags') || '').split(',').filter(Boolean);
+        const aHandle = (el.getAttribute('data-author') || '').toLowerCase();
+        const hay = `${el.getAttribute('data-title') || ''} ${el.getAttribute('data-desc') || ''} ${tags.join(' ')} ${aHandle}`;
+        const matches =
+          (!activeTopic || tags.includes(activeTopic)) &&
+          (!author || aHandle === author) &&
+          (!q || hay.includes(q));
+        if (el instanceof HTMLElement) el.hidden = !matches;
+        if (matches) visible += 1;
+        container.appendChild(el);
+      }
+
+      if (emptyMsg instanceof HTMLElement) emptyMsg.hidden = visible > 0;
+      syncUrl();
+    };
+
+    for (const link of topicLinks) {
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        activeTopic = link.getAttribute('data-filter-topic') || '';
+        for (const other of topicLinks) {
+          if ((other.getAttribute('data-filter-topic') || '') === activeTopic) {
+            other.setAttribute('aria-current', 'page');
+          } else {
+            other.removeAttribute('aria-current');
+          }
+        }
+        apply();
+      });
+    }
+
+    for (const btn of viewButtons) {
+      btn.addEventListener('click', () => {
+        activeView = btn.getAttribute('data-view-set') || 'grid';
+        root.setAttribute('data-view', activeView);
+        for (const other of viewButtons) {
+          other.setAttribute('aria-pressed', String(other.getAttribute('data-view-set') === activeView));
+        }
+        apply();
+      });
+    }
+
+    searchInput?.addEventListener('input', apply);
+    authorSelect?.addEventListener('change', apply);
+    sortSelect?.addEventListener('change', apply);
+  })();
+</script>

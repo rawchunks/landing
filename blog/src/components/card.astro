@@ -1,0 +1,82 @@
+---
+import { href } from '../lib/site';
+import { formatDate, slugify, type Story } from '../lib/posts';
+
+interface Props {
+  post: Story;
+  lead?: boolean;
+}
+
+const { post, lead = false } = Astro.props;
+const primaryTag = post.tags[0] ?? null;
+const authorHref = href(`author/${encodeURIComponent(post.author.handle)}`);
+---
+
+<article
+  class="post-card"
+  data-story
+  data-title={post.title.toLowerCase()}
+  data-desc={post.description.toLowerCase()}
+  data-tags={post.tags.map(slugify).join(',')}
+  data-author={post.author.handle.toLowerCase()}
+  data-date={post.published.getTime()}
+  data-read={post.readingMinutes}
+>
+  {post.cover ? (
+    <a class="post-card-media" href={href(post.slug)}>
+      <img
+        src={post.cover}
+        alt={post.coverAlt ?? post.title}
+        class="post-card-cover"
+        width="1200"
+        height="675"
+        fetchpriority={lead ? 'high' : undefined}
+        loading={lead ? undefined : 'lazy'}
+      />
+    </a>
+  ) : (
+    <a class="post-card-plate" href={href(post.slug)} aria-label={post.title}>
+      <span class="plate-tag">{primaryTag ?? 'Rawchunks'}</span>
+      <div class="plate-frame" aria-hidden="true">
+        <span class="plate-folio">{formatDate(post.published)}</span>
+        <span class="plate-rule"></span>
+        <span class="plate-read">{post.readingMinutes} min</span>
+      </div>
+    </a>
+  )}
+
+  <div class="post-card-body">
+    <div class="post-meta-row">
+      {primaryTag && (
+        <a class="topic-badge" href={href(`topic/${slugify(primaryTag)}`)}>{primaryTag}</a>
+      )}
+      <time datetime={post.published.toISOString()}>{formatDate(post.published)}</time>
+      <span>{post.readingMinutes} min read</span>
+    </div>
+
+    <h3 class="post-card-title">
+      <a href={href(post.slug)}>{post.title}</a>
+    </h3>
+
+    <p class="post-card-excerpt">{post.description}</p>
+
+    <div class="post-card-foot">
+      <a class="author-inline" href={authorHref}>
+        {post.author.avatar ? (
+          <img src={post.author.avatar} alt={post.author.name} class="author-avatar-sm" width="22" height="22" loading="lazy" />
+        ) : (
+          <span class="author-avatar-fallback" aria-hidden="true">{post.author.name.slice(0, 1).toUpperCase()}</span>
+        )}
+        <span>{post.author.name}</span>
+      </a>
+
+      {post.tags.length > 1 && (
+        <div class="tag-row">
+          {post.tags.slice(1, 3).map((tag) => (
+            <a class="tag-chip" href={href(`topic/${slugify(tag)}`)}>#{tag}</a>
+          ))}
+        </div>
+      )}
+    </div>
+  </div>
+</article>
