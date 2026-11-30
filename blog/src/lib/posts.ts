@@ -2,6 +2,8 @@ import { getCollection } from 'astro:content';
 import { SITE } from './site';
 import { slugify } from './render';
 
+export { slugify };
+
 export interface Social {
   platform: string;
   handle: string;
@@ -267,4 +269,52 @@ export async function findAuthor(handle: string): Promise<{ author: Author; post
     return { author: localPosts[0].author, posts: localPosts };
   }
   return null;
+}
+
+export function topics(posts: Story[]): Topic[] {
+  const map = new Map<string, Topic>();
+  for (const post of posts) {
+    for (const tag of post.tags) {
+      const key = slugify(tag);
+      if (!key) continue;
+      const existing = map.get(key);
+      if (existing) existing.count += 1;
+      else map.set(key, { slug: key, label: tag, count: 1 });
+    }
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+export function authors(posts: Story[]): AuthorCount[] {
+  const map = new Map<string, AuthorCount>();
+  for (const post of posts) {
+    const key = post.author.handle.toLowerCase();
+    const existing = map.get(key);
+    if (existing) existing.postCount += 1;
+    else map.set(key, { ...post.author, postCount: 1 });
+  }
+  return [...map.values()].sort((a, b) => b.postCount - a.postCount || a.name.localeCompare(b.name));
+}
+
+export function related(current: Story, posts: Story[], limit = 3): Story[] {
+  const currentTags = new Set(current.tags.map(slugify));
+  return posts
+    .filter((item) => item.slug !== current.slug)
+    .map((item) => {
+      const sharedTags = item.tags.filter((t) => currentTags.has(slugify(t))).length;
+      const sameAuthor = item.author.handle === current.author.handle ? 1 : 0;
+      return { item, score: sharedTags * 3 + sameAuthor };
+    })
+    .sort((a, b) => b.score - a.score || b.item.published.getTime() - a.item.published.getTime())
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+export function neighbors(current: Story, posts: Story[]): { newer: Story | null; older: Story | null } {
+  const idx = posts.findIndex((p) => p.slug === current.slug);
+  if (idx === -1) return { newer: null, older: null };
+  return {
+    newer: idx > 0 ? posts[idx - 1] : null,
+    older: idx < posts.length - 1 ? posts[idx + 1] : null,
+  };
 }
