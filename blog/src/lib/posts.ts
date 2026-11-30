@@ -142,3 +142,64 @@ function fromApi(item: ApiPost): Story {
     source: 'db',
   };
 }
+
+async function fetchDbPosts(): Promise<Story[]> {
+  if (cachedDb && cachedDb.expiresAt > Date.now()) {
+    return cachedDb.stories;
+  }
+  const base = (process.env.PUBLIC_API_URL || SITE.api).replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${base}/api/blog/posts`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return cachedDb?.stories ?? [];
+    const data = (await res.json()) as { posts?: ApiPost[] };
+    const stories = Array.isArray(data?.posts) ? data.posts.map(fromApi) : [];
+    cachedDb = { expiresAt: Date.now() + CACHE_TTL_MS, stories };
+    return stories;
+  } catch {
+    return cachedDb?.stories ?? [];
+  }
+}
+
+async function loadMdxPosts(): Promise<Story[]> {
+  try {
+    const entries = await getCollection('posts', ({ data }) => !data.draft);
+    return entries.map((entry) => {
+      const handle = entry.data.author.handle || slugify(entry.data.author.name);
+      const body = entry.body ?? '';
+      return {
+        id: entry.id,
+        slug: entry.id,
+        title: entry.data.title,
+        description: entry.data.description,
+        tldr: entry.data.tldr ?? '',
+        body,
+        cover: entry.data.cover ?? null,
+        coverAlt: entry.data.coverAlt ?? null,
+        tags: entry.data.tags,
+        featured: Boolean(entry.data.featured),
+        track: entry.data.track ?? null,
+        faqs: entry.data.faqs ?? [],
+        canonical: entry.data.canonical ?? null,
+        published: entry.data.published,
+        updated: entry.data.updated,
+        readingMinutes: reading(body),
+        author: {
+          address: '',
+          handle,
+          name: entry.data.author.name,
+          avatar: entry.data.author.avatar ?? null,
+          bio: entry.data.author.bio ?? null,
+          banner: null,
+          socials: [],
+          url: entry.data.author.url || `${SITE.app}/${encodeURIComponent(handle)}`,
+        },
+        source: 'mdx',
+      };
+    });
+  } catch {
+    return [];
+  }
+}
