@@ -1,0 +1,130 @@
+---
+import { SITE, href } from '../lib/site';
+
+interface Props {
+  active?: 'blog' | 'topic' | 'author';
+  showProgress?: boolean;
+}
+
+const { active = 'blog', showProgress = false } = Astro.props;
+---
+
+<header class="header">
+  <a href={SITE.origin} class="brand-home" aria-label="Rawchunks home">
+    <img
+      src={href('brand/logo.webp')}
+      alt="Rawchunks"
+      class="brand-logo"
+      width="1180"
+      height="176"
+      decoding="async"
+    />
+    <span class="brand-compact">
+      <img
+        src={href('brand/icon.webp')}
+        alt=""
+        class="brand-icon"
+        width="26"
+        height="26"
+        decoding="async"
+      />
+      <span class="brand-word">RAWCHUNKS</span>
+    </span>
+  </a>
+
+  <nav id="blog-nav" class="site-nav" aria-label="Main navigation">
+    <a href={`${SITE.app}/market`}>Market</a>
+    <a href={SITE.docs}>Docs</a>
+    <a href={href()} aria-current={active === 'blog' ? 'page' : undefined}>Blog</a>
+    <a href={SITE.github} target="_blank" rel="noreferrer">GitHub</a>
+    <a href={SITE.app} class="nav-studio">Studio <span aria-hidden="true">↗</span></a>
+  </nav>
+
+  <div class="header-controls">
+    <button
+      type="button"
+      class="chrome-btn"
+      data-search-open
+      title="Search articles (/)"
+      aria-label="Search articles"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="M20 20l-3.5-3.5" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="chrome-btn menu-toggle"
+      data-menu-toggle
+      aria-expanded="false"
+      aria-controls="blog-nav"
+      aria-label="Open menu"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path class="menu-icon-open" d="M4 7h16M4 12h16M4 17h16" />
+        <path class="menu-icon-close" d="M6 6l12 12M18 6L6 18" />
+      </svg>
+    </button>
+  </div>
+
+  {showProgress && <div class="header-progress" aria-hidden="true"></div>}
+</header>
+
+<script is:inline>
+  (() => {
+    const header = document.querySelector('.header');
+    const toggle = document.querySelector('[data-menu-toggle]');
+    const nav = document.getElementById('blog-nav');
+    if (!header || !toggle || !nav) return;
+
+    const mq = window.matchMedia('(max-width: 820px)');
+
+    const syncInert = (open) => {
+      const hidden = mq.matches && !open;
+      nav.inert = hidden;
+      if (hidden) nav.setAttribute('aria-hidden', 'true');
+      else nav.removeAttribute('aria-hidden');
+    };
+
+    const setOpen = (next) => {
+      nav.classList.toggle('is-open', next);
+      toggle.setAttribute('aria-expanded', String(next));
+      toggle.setAttribute('aria-label', next ? 'Close menu' : 'Open menu');
+      syncInert(next);
+    };
+
+    const onMediaChange = () => {
+      if (!mq.matches) setOpen(false);
+      else syncInert(nav.classList.contains('is-open'));
+    };
+
+    syncInert(false);
+    mq.addEventListener('change', onMediaChange);
+
+    toggle.addEventListener('click', () => {
+      setOpen(!nav.classList.contains('is-open'));
+    });
+
+    nav.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => {
+        if (nav.classList.contains('is-open')) setOpen(false);
+      });
+    });
+
+    document.addEventListener('click', (event) => {
+      if (!nav.classList.contains('is-open')) return;
+      if (event.target instanceof Node && !header.contains(event.target)) {
+        setOpen(false);
+      }
+    });
+
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && nav.classList.contains('is-open')) {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+  })();
+</script>

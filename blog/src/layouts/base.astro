@@ -1,0 +1,72 @@
+---
+import '../styles/tokens.css';
+import '../styles/blog.css';
+import Meta from '../components/meta.astro';
+import Jsonld from '../components/jsonld.astro';
+import Header from '../components/header.astro';
+import Footer from '../components/footer.astro';
+import Search from '../components/search.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  canonical: string;
+  image: string;
+  schema: Record<string, unknown>;
+  type?: 'website' | 'article';
+  markdownUrl?: string;
+  published?: Date;
+  updated?: Date;
+  author?: string;
+  tags?: string[];
+  active?: 'blog' | 'topic' | 'author';
+  noindex?: boolean;
+}
+
+const {
+  title,
+  description,
+  canonical,
+  image,
+  schema,
+  type = 'website',
+  markdownUrl,
+  published,
+  updated,
+  author,
+  tags,
+  active = 'blog',
+  noindex = false,
+} = Astro.props;
+---
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta name="text-scale" content="scale" />
+    <Meta
+      title={title}
+      description={description}
+      canonical={canonical}
+      image={image}
+      type={type}
+      markdownUrl={markdownUrl}
+      published={published}
+      updated={updated}
+      author={author}
+      tags={tags}
+      noindex={noindex}
+    />
+    <Jsonld data={schema} />
+  </head>
+  <body class={type === 'article' ? 'is-article' : undefined}>
+    <a class="skip-link" href="#main">Skip to content</a>
+    {type !== 'article' && <div class="scanlines" aria-hidden="true"></div>}
+    <Header active={active} showProgress={type === 'article'} />
+    <main id="main" class="main-shell">
+      <slot />
+    </main>
+    <Footer />
+    <Search />
+  </body>
+</html>

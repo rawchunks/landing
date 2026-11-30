@@ -1,0 +1,27 @@
+---
+import { SITE, href } from '../lib/site';
+const year = new Date().getUTCFullYear();
+---
+
+<footer class="footer">
+  <div class="footer-brand">
+    <img
+      src={href('brand/icon.webp')}
+      alt=""
+      class="footer-icon"
+      width="24"
+      height="24"
+      loading="lazy"
+      decoding="async"
+    />
+    <span>© {year} Rawchunks</span>
+  </div>
+  <nav class="footer-nav" aria-label="Footer">
+    <a href={SITE.origin}>Website</a>
+    <a href={`${SITE.app}/studio`}>Studio</a>
+    <a href={`${SITE.app}/market`}>Market</a>
+    <a href={SITE.docs}>Docs</a>
+    <a href={href('rss.xml')}>RSS</a>
+    <a href={SITE.github} target="_blank" rel="noreferrer">GitHub</a>
+  </nav>
+</footer>
