@@ -203,3 +203,68 @@ async function loadMdxPosts(): Promise<Story[]> {
     return [];
   }
 }
+
+export async function list(): Promise<Story[]> {
+  const [dbPosts, mdxPosts] = await Promise.all([fetchDbPosts(), loadMdxPosts()]);
+  const merged = new Map<string, Story>();
+  for (const post of mdxPosts) merged.set(post.slug, post);
+  for (const post of dbPosts) merged.set(post.slug, post);
+  return [...merged.values()].sort((a, b) => b.published.getTime() - a.published.getTime());
+}
+
+export async function findBySlug(slug: string): Promise<Story | null> {
+  const clean = slugify(slug);
+  if (!clean) return null;
+  const all = await list();
+  const match = all.find((item) => item.slug === clean);
+  if (match) return match;
+
+  const base = (process.env.PUBLIC_API_URL || SITE.api).replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${base}/api/blog/posts/${encodeURIComponent(clean)}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const item = (await res.json()) as ApiPost;
+    return item?.slug ? fromApi(item) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function findAuthor(handle: string): Promise<{ author: Author; posts: Story[] } | null> {
+  const clean = slugify(handle);
+  const all = await list();
+  const localPosts = all.filter(
+    (p) =>
+      p.author.handle.toLowerCase() === clean ||
+      p.author.handle.toLowerCase() === handle.trim().toLowerCase() ||
+      p.author.address.toLowerCase() === handle.trim().toLowerCase(),
+  );
+
+  const base = (process.env.PUBLIC_API_URL || SITE.api).replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${base}/api/blog/authors/${encodeURIComponent(handle.trim())}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { author?: Partial<Author>; posts?: ApiPost[] };
+      if (data?.author) {
+        const merged = new Map<string, Story>();
+        for (const p of localPosts) merged.set(p.slug, p);
+        for (const p of Array.isArray(data.posts) ? data.posts.map(fromApi) : []) merged.set(p.slug, p);
+        return {
+          author: normalizeAuthor(data.author),
+          posts: [...merged.values()].sort((a, b) => b.published.getTime() - a.published.getTime()),
+        };
+      }
+    }
+  } catch { /* fall through to local */ }
+
+  if (localPosts.length > 0) {
+    return { author: localPosts[0].author, posts: localPosts };
+  }
+  return null;
+}
