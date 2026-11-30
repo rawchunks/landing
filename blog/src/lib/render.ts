@@ -180,3 +180,98 @@ function preprocessDirectives(source: string): { segments: Segment[]; tracks: st
 
   return { segments, tracks };
 }
+
+export function renderMarkdown(source: string): Rendered {
+  const headings: Heading[] = [];
+  const usedSlugs = new Map<string, number>();
+  const { segments, tracks } = preprocessDirectives(source || '');
+
+  const uniqueSlug = (raw: string): string => {
+    const base = slugify(raw) || 'section';
+    const seen = usedSlugs.get(base) ?? 0;
+    usedSlugs.set(base, seen + 1);
+    return seen === 0 ? base : `${base}-${seen + 1}`;
+  };
+
+  const instance = new Marked({ gfm: true, breaks: false });
+  instance.use({
+    renderer: {
+      heading({ tokens, depth }: Tokens.Heading) {
+        const html = this.parser.parseInline(tokens);
+        const plain = decodeEntities(html.replace(/<[^>]+>/g, '').trim());
+        const slug = uniqueSlug(plain);
+        if (depth >= 2 && depth <= 3) {
+          headings.push({ depth, slug, text: plain });
+        }
+        return `<h${depth} id="${slug}">${html}</h${depth}>\n`;
+      },
+      link({ href, title, tokens }: Tokens.Link) {
+        const label = this.parser.parseInline(tokens);
+        const clean = safeUrl(href);
+        const external = /^https?:\/\//i.test(clean);
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+        const relAttr = external ? ' target="_blank" rel="noopener noreferrer"' : '';
+        return `<a href="${escapeHtml(clean)}"${titleAttr}${relAttr}>${label}</a>`;
+      },
+      image({ href, title, text }: Tokens.Image) {
+        const src = safeUrl(href);
+        const alt = escapeHtml(text || '');
+        const caption = title ? `<figcaption>${escapeHtml(title)}</figcaption>` : '';
+        return `<figure class="prose-figure"><img src="${escapeHtml(src)}" alt="${alt}" loading="lazy" />${caption}</figure>`;
+      },
+      table(token: Tokens.Table) {
+        const headerLabels = token.header.map((cell) =>
+          this.parser.parseInline(cell.tokens).replace(/<[^>]+>/g, '').trim(),
+        );
+        const theadCells = token.header
+          .map((cell, idx) => {
+            const align = token.align[idx] ? ` style="text-align:${token.align[idx]}"` : '';
+            return `<th${align}>${this.parser.parseInline(cell.tokens)}</th>`;
+          })
+          .join('');
+        const tbodyRows = token.rows
+          .map((row) => {
+            const tds = row
+              .map((cell, idx) => {
+                const align = token.align[idx] ? ` style="text-align:${token.align[idx]}"` : '';
+                const label = headerLabels[idx] ? ` data-label="${escapeHtml(headerLabels[idx])}"` : '';
+                return `<td${align}${label}>${this.parser.parseInline(cell.tokens)}</td>`;
+              })
+              .join('');
+            return `<tr>${tds}</tr>`;
+          })
+          .join('');
+        return `<table><thead><tr>${theadCells}</tr></thead><tbody>${tbodyRows}</tbody></table>\n`;
+      },
+      html({ text }: Tokens.HTML | Tokens.Tag) {
+        const trimmed = text.trim();
+        if (
+          trimmed.startsWith('<aside class="callout') ||
+          trimmed.startsWith('<div class="inline-track-slot"')
+        ) {
+          return `${trimmed}\n`;
+        }
+        return escapeHtml(text);
+      },
+    },
+  });
+
+  const blocks: Block[] = [];
+  const htmlParts: string[] = [];
+  for (const seg of segments) {
+    if (seg.kind === 'track') {
+      blocks.push({ kind: 'track', track: seg.track });
+      htmlParts.push(`<div class="inline-track-slot" data-track="${escapeHtml(seg.track)}"></div>`);
+    } else {
+      const md = seg.lines.join('\n');
+      if (!md.trim()) continue;
+      const chunk = String(instance.parse(md));
+      if (chunk.trim()) {
+        blocks.push({ kind: 'html', html: chunk });
+        htmlParts.push(chunk);
+      }
+    }
+  }
+
+  return { html: htmlParts.join('\n'), blocks, headings, tracks };
+}
