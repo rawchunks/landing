@@ -106,3 +106,77 @@ export function extractTrackRef(line: string): string | null {
   }
   return null;
 }
+
+type Segment = { kind: 'md'; lines: string[] } | { kind: 'track'; track: string };
+
+function preprocessDirectives(source: string): { segments: Segment[]; tracks: string[] } {
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const segments: Segment[] = [];
+  const tracks: string[] = [];
+  let current: string[] = [];
+  let inFence = false;
+  let calloutOpen: { label: string; tone: string; lines: string[] } | null = null;
+
+  const flushMd = () => {
+    if (current.length > 0) {
+      segments.push({ kind: 'md', lines: current });
+      current = [];
+    }
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence;
+      if (calloutOpen) calloutOpen.lines.push(line);
+      else current.push(line);
+      continue;
+    }
+    if (inFence) {
+      if (calloutOpen) calloutOpen.lines.push(line);
+      else current.push(line);
+      continue;
+    }
+    if (trimmed.startsWith('import ') && trimmed.includes(' from ')) {
+      continue;
+    }
+    if (!calloutOpen) {
+      const track = extractTrackRef(trimmed);
+      if (track) {
+        flushMd();
+        tracks.push(track);
+        segments.push({ kind: 'track', track });
+        continue;
+      }
+    }
+    if (/^<Callout\b/.test(trimmed)) {
+      const label = unwrapAttr(trimmed, 'label') || 'Note';
+      const tone = unwrapAttr(trimmed, 'tone') || 'green';
+      if (trimmed.endsWith('</Callout>')) {
+        const inner = trimmed.slice(trimmed.indexOf('>') + 1, trimmed.lastIndexOf('</Callout>')).trim();
+        current.push(
+          `<aside class="callout callout-${escapeHtml(tone)}"><p class="callout-label">${escapeHtml(label)}</p><p>${escapeHtml(inner)}</p></aside>`,
+        );
+      } else {
+        calloutOpen = { label, tone, lines: [] };
+      }
+      continue;
+    }
+    if (calloutOpen) {
+      if (trimmed === '</Callout>') {
+        const body = calloutOpen.lines.join('\n').trim();
+        current.push(
+          `<aside class="callout callout-${escapeHtml(calloutOpen.tone)}"><p class="callout-label">${escapeHtml(calloutOpen.label)}</p><p>${escapeHtml(body)}</p></aside>`,
+        );
+        calloutOpen = null;
+      } else {
+        calloutOpen.lines.push(line);
+      }
+      continue;
+    }
+    current.push(line);
+  }
+  flushMd();
+
+  return { segments, tracks };
+}
