@@ -1,0 +1,25 @@
+---
+export const prerender = true;
+import '../styles/studio/index.css';
+import { SITE, href } from '../lib/site';
+import { Studio } from '../components/admin/studio';
+---
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="text-scale" content="scale" />
+    <title>Studio — {SITE.title}</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href={href('brand/favicon.ico')} sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/png" href={href('brand/favicon-32.png')} sizes="32x32" />
+  </head>
+  <body>
+    <div id="root">
+      <Studio client:only="react" />
+    </div>
+  </body>
+</html>
