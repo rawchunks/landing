@@ -1,0 +1,38 @@
+/* RAWCHUNKS DESIGN TOKENS — SHARED PARITY WITH LANDING */
+
+:root {
+  --primary: #00ff41;
+  --secondary: #ff00a0;
+  --accent: #00ccff;
+  --warning: #ffaa00;
+  --error: #ff0066;
+
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --surface-alt: #121212;
+  --surface-raised: #181818;
+
+  --text: #ffffff;
+  --text-dim: #d4d4d4;
+  --text-secondary: #b8b8b8;
+  --text-muted: #8a8a8a;
+
+  --font-family: 'Courier New', Courier, monospace;
+  --border-subtle: #1f1f1f;
+  --border-strong: #3a3a3a;
+  --border-dim: rgba(0, 255, 65, 0.28);
+  --border-accent: rgba(0, 204, 255, 0.35);
+  --border-magenta: rgba(255, 0, 160, 0.35);
+
+  --header-h: 56px;
+  --measure: 64ch;
+  --shell-w: 1180px;
+  --gutter: clamp(16px, 3.5vw, 44px);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (max-width: 899px) {
+  :root {
+    --header-h: 50px;
+  }
+}

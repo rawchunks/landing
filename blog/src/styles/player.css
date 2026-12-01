@@ -1,0 +1,353 @@
+/* =========================================
+   SHARED INLINE SONG PREVIEW PLAYER (.deck)
+   Unified across published stories and Writer Studio preview.
+   ========================================= */
+.deck {
+  position: relative;
+  overflow: hidden;
+  container-type: inline-size;
+  margin-block: 24px;
+  padding: 12px 14px;
+  background: var(--surface, #0a0a0a);
+  border: 1px solid var(--border-subtle, #1f1f1f);
+  border-left: 2px solid var(--border-strong, #3a3a3a);
+  border-radius: 2px;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  user-select: none;
+  transition: border-color 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.deck.is-playing {
+  border-left-color: var(--primary, #00ff41);
+}
+
+.preview-prose .deck,
+.preview-flow > .deck {
+  margin-block: 16px;
+}
+
+.deck-art-btn {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid var(--border-subtle, #1f1f1f);
+  background: var(--bg, #000000);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.deck-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.deck-art-icon {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+}
+
+.deck-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.deck-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deck-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.deck a.deck-title,
+.preview-prose .deck a.deck-title,
+.prose .deck a.deck-title {
+  color: var(--text, #ffffff);
+  text-decoration: none !important;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.deck-creator {
+  color: var(--text-muted, #8a8a8a);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deck-play {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 2px;
+  border: 1px solid var(--primary, #00ff41);
+  background: var(--surface-alt, #121212);
+  color: var(--primary, #00ff41);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform 110ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.deck.is-playing .deck-play {
+  background: var(--primary, #00ff41);
+  color: #000000;
+}
+
+.deck-play:active {
+  transform: scale(0.96);
+}
+
+.deck-play svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+.deck-play-glyph {
+  transform: translateX(1px);
+}
+
+.deck-wave-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.deck-wave {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  padding-block: 2px;
+  outline: none;
+}
+
+.deck-wave:focus-visible,
+.deck-play:focus-visible,
+.deck-art-btn:focus-visible,
+.deck-replay:focus-visible {
+  outline: 2px solid var(--accent, #00ccff);
+  outline-offset: 2px;
+}
+
+.deck-bar {
+  flex: 1 1 0;
+  min-width: 1.5px;
+  border-radius: 0;
+  background: #262626;
+  transition: background-color 90ms linear;
+  pointer-events: none;
+}
+
+.deck-bar.played {
+  background: var(--primary, #00ff41);
+}
+
+.deck-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 11px;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.deck-time {
+  color: var(--text-muted, #8a8a8a);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.deck-ended-note {
+  color: var(--text-secondary, #b8b8b8);
+  white-space: nowrap;
+}
+
+.deck-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.deck-foot-sep {
+  color: var(--text-muted, #8a8a8a);
+}
+
+.deck-replay {
+  position: relative;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--primary, #00ff41);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.deck a.deck-full,
+.preview-prose .deck a.deck-full,
+.prose .deck a.deck-full {
+  position: relative;
+  color: var(--text-dim, #d4d4d4);
+  text-decoration: none !important;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.deck-status {
+  font-size: 11.5px;
+  color: var(--text-muted, #8a8a8a);
+  margin: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .deck-art-btn:hover {
+    border-color: var(--border-strong, #3a3a3a);
+  }
+
+  .deck a.deck-title:hover,
+  .preview-prose .deck a.deck-title:hover,
+  .prose .deck a.deck-title:hover {
+    color: var(--primary, #00ff41);
+  }
+
+  .deck-play:hover {
+    background: rgba(0, 255, 65, 0.16);
+  }
+
+  .deck.is-playing .deck-play:hover {
+    background: #7dff9d;
+    border-color: #7dff9d;
+    color: #000000;
+  }
+
+  .deck-wave:hover .deck-bar:not(.played) {
+    background: #4a4a4a;
+  }
+
+  .deck-replay:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .deck a.deck-full:hover,
+  .preview-prose .deck a.deck-full:hover,
+  .prose .deck a.deck-full:hover {
+    color: var(--primary, #00ff41);
+  }
+}
+
+@media (pointer: coarse) {
+  .deck-play {
+    width: 34px;
+    height: 34px;
+  }
+
+  .deck-play::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+  }
+
+  .deck-replay::after,
+  .deck a.deck-full::after {
+    content: '';
+    position: absolute;
+    inset: -14px -6px;
+  }
+
+  .deck-wave {
+    height: 36px;
+  }
+}
+
+@container (max-width: 440px) {
+  .deck-art-btn {
+    width: 60px;
+    height: 60px;
+  }
+
+  .deck-wave {
+    height: 24px;
+    gap: 1.5px;
+  }
+
+  .deck-bar:nth-child(even) {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .deck {
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck,
+  .deck-art-btn,
+  .deck-play,
+  .deck-bar {
+    transition: none;
+  }
+}
