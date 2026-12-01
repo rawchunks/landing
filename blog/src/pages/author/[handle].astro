@@ -1,0 +1,104 @@
+---
+import Base from '../../layouts/base.astro';
+import Card from '../../components/card.astro';
+import { SITE, absolute, href } from '../../lib/site';
+import { findAuthor } from '../../lib/posts';
+import { authorGraph, indexGraph } from '../../lib/schema';
+
+const handle = (Astro.params.handle || '').trim();
+const archive = await findAuthor(handle);
+
+if (!archive) {
+  Astro.response.status = 404;
+}
+
+const canonical = absolute(`author/${encodeURIComponent(archive?.author.handle || handle)}`);
+const schema = archive ? authorGraph(archive.author, archive.posts) : indexGraph([]);
+---
+
+<Base
+  title={archive ? `${archive.author.name} — Blog` : 'Author not found — Blog'}
+  description={archive?.author.bio || `Stories written by ${archive?.author.name || handle} on ${SITE.title}.`}
+  canonical={canonical}
+  image={archive?.author.banner || archive?.author.avatar || absolute('og/index.png')}
+  schema={schema}
+  active="author"
+  noindex={!archive}
+>
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href={href()}>Blog</a>
+    <span aria-hidden="true">/</span>
+    <span>{archive ? archive.author.name : handle}</span>
+  </nav>
+
+  {archive ? (
+    <>
+      <section class="author-hero" style={archive.author.banner ? `--author-banner: url(${archive.author.banner})` : undefined}>
+        <div class="author-hero-backdrop" aria-hidden="true"></div>
+        <div class="author-hero-inner">
+          {archive.author.avatar ? (
+            <img
+              src={archive.author.avatar}
+              alt={archive.author.name}
+              class="author-hero-avatar"
+              width="76"
+              height="76"
+            />
+          ) : (
+            <span class="author-avatar-fallback author-hero-avatar" aria-hidden="true">
+              {archive.author.name.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <div class="author-hero-copy">
+            <span class="eyebrow">Author</span>
+            <h1>{archive.author.name}</h1>
+            {archive.author.bio && <p class="author-hero-bio">{archive.author.bio}</p>}
+            {archive.author.socials.length > 0 && (
+              <div class="author-socials">
+                {archive.author.socials.map((s) => (
+                  <a href={s.url} target="_blank" rel="noopener noreferrer" class="author-social-pill">
+                    <span>{s.platform.toUpperCase()}</span>
+                    <span>{s.handle}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+          <div class="author-hero-actions">
+            <a class="button button-sm" href={archive.author.url} target="_blank" rel="noopener noreferrer">
+              View on Rawchunks ↗
+            </a>
+          </div>
+        </div>
+      </section>
+
+      {archive.posts.length > 0 ? (
+        <section class="author-stories" aria-label={`Stories by ${archive.author.name}`}>
+          <div class="section-bar">
+            <h2>Published stories</h2>
+            <span class="section-count">
+              {archive.posts.length} {archive.posts.length === 1 ? 'story' : 'stories'}
+            </span>
+          </div>
+          <div class="post-grid">
+            {archive.posts.map((post, idx) => <Card post={post} lead={idx === 0} />)}
+          </div>
+        </section>
+      ) : (
+        <section class="calm-empty">
+          <h2>No published stories yet.</h2>
+          <p>Stories published by {archive.author.name} will appear here.</p>
+        </section>
+      )}
+    </>
+  ) : (
+    <section class="calm-empty">
+      <span class="eyebrow">404</span>
+      <h1>Author not found</h1>
+      <p>No author profile matched this handle.</p>
+      <div class="empty-actions">
+        <a class="button button-sm" href={href()}>Back to blog</a>
+      </div>
+    </section>
+  )}
+</Base>

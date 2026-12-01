@@ -1,0 +1,107 @@
+---
+import Base from '../../layouts/base.astro';
+import Card from '../../components/card.astro';
+import { SITE, absolute, href } from '../../lib/site';
+import { formatDate, list, slugify, topics } from '../../lib/posts';
+import { topicGraph } from '../../lib/schema';
+
+const rawTopic = Astro.params.topic || '';
+const targetSlug = slugify(rawTopic);
+const allPosts = await list();
+const allTopics = topics(allPosts);
+const match = allTopics.find((t) => t.slug === targetSlug);
+const label = match?.label || rawTopic.replace(/-/g, ' ');
+const posts = allPosts.filter((p) => p.tags.some((t) => slugify(t) === targetSlug));
+
+if (posts.length === 0) {
+  Astro.response.status = 404;
+}
+
+const canonical = absolute(`topic/${targetSlug}`);
+const schema = topicGraph(label, targetSlug, posts);
+---
+
+<Base
+  title={`#${label} — Blog`}
+  description={`Stories tagged ${label} on ${SITE.title}.`}
+  canonical={canonical}
+  image={absolute('og/index.png')}
+  schema={schema}
+  active="topic"
+  noindex={posts.length === 0}
+>
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href={href()}>Blog</a>
+    <span aria-hidden="true">/</span>
+    <span>#{label}</span>
+  </nav>
+
+  <section class="index-masthead">
+    <div class="masthead-copy">
+      <span class="eyebrow">Topic</span>
+      <h1>#{label}</h1>
+      <p class="index-lede">
+        {posts.length === 0
+          ? 'No published stories under this topic yet.'
+          : `${posts.length} ${posts.length === 1 ? 'story' : 'stories'} tagged ${label}.`}
+      </p>
+    </div>
+    <a class="pill" href={href()}>← All stories</a>
+  </section>
+
+  {allTopics.length > 0 && (
+    <div class="topic-ribbon is-standalone">
+      {allTopics.map((t) => (
+        <a
+          class="pill"
+          href={href(`topic/${t.slug}`)}
+          aria-current={t.slug === targetSlug ? 'page' : undefined}
+        >
+          #{t.label} <span class="pill-count">{t.count}</span>
+        </a>
+      ))}
+    </div>
+  )}
+
+  {posts.length > 0 ? (
+    <>
+      <div class="post-grid">
+        {posts.slice(0, 6).map((post, idx) => <Card post={post} lead={idx === 0} />)}
+      </div>
+
+      {posts.length > 6 && (
+        <section class="archive-section" aria-label="More in this topic">
+          <div class="section-bar">
+            <h2>Earlier in #{label}</h2>
+          </div>
+          <div class="archive-ledger">
+            {posts.slice(6).map((post) => (
+              <article class="ledger-row">
+                <time class="ledger-date" datetime={post.published.toISOString()}>
+                  {formatDate(post.published)}
+                </time>
+                <div class="ledger-main">
+                  <a class="ledger-title" href={href(post.slug)}>{post.title}</a>
+                  <p class="ledger-desc">{post.description}</p>
+                </div>
+                <div class="ledger-meta">
+                  <a class="ledger-author" href={href(`author/${encodeURIComponent(post.author.handle)}`)}>
+                    {post.author.name}
+                  </a>
+                  <span class="ledger-read">{post.readingMinutes} min</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  ) : (
+    <section class="calm-empty">
+      <p>Explore other topics or return to the main feed.</p>
+      <div class="empty-actions">
+        <a class="button button-sm" href={href()}>Back to blog</a>
+      </div>
+    </section>
+  )}
+</Base>
