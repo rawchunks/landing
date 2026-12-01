@@ -106,3 +106,39 @@ export function readIdentityCookie(): CachedIdentity | null {
     return null;
   }
 }
+
+export function readStoredSessionToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    return token && token.trim() ? token.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredSessionToken(token?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token && token.trim()) window.localStorage.setItem(SESSION_STORAGE_KEY, token.trim());
+    else window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch { /* ignore */ }
+}
+
+function extractEmbeddedWalletToken(wallet: Wallet | null): string | null {
+  const direct = (wallet as any)?.getAuthToken?.();
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const isInApp = Boolean(wallet && (wallet.id === 'inApp' || wallet.id === 'embedded' || wallet.id === 'smart'));
+  if (isInApp && typeof window !== 'undefined') {
+    try {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith('walletToken-')) {
+          const val = window.localStorage.getItem(key);
+          if (val && val.trim()) return val.trim();
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return null;
+}
