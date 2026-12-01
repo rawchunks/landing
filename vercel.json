@@ -1,5 +1,38 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "installCommand": "npm ci && npm --prefix blog ci",
   "buildCommand": "npm run build",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "functions": {
+    "api/blog.mjs": {
+      "includeFiles": "blog/{dist/server/**,public/brand/logo.png,node_modules/@fontsource/courier-prime/files/*.woff}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/blog",
+      "destination": "/api/blog?__p="
+    },
+    {
+      "source": "/blog/:path*",
+      "destination": "/api/blog?__p=:path*"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/blog/admin",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
+    {
+      "source": "/blog/admin/:path*",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    }
+  ]
 }
