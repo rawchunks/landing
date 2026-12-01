@@ -142,3 +142,62 @@ function extractEmbeddedWalletToken(wallet: Wallet | null): string | null {
   }
   return null;
 }
+
+export async function establishSession(wallet: Wallet | null, account: Account | null) {
+  const address = account?.address?.trim();
+  if (!address) throw new Error('No connected wallet account');
+
+  const authToken = extractEmbeddedWalletToken(wallet);
+  if (authToken) {
+    const res = await fetch(`${SITE.api}/api/auth/session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'content-type': 'application/json',
+        'x-session-user-address': address,
+        'x-wallet-auth-token': authToken,
+      },
+      body: '{}',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Failed to verify account session');
+    if (typeof data.token === 'string') writeStoredSessionToken(data.token);
+    return data;
+  }
+
+  const challengeRes = await fetch(`${SITE.api}/api/auth/challenge`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ address }),
+  });
+  const challenge = await challengeRes.json().catch(() => ({}));
+  if (!challengeRes.ok || !challenge.message || !challenge.challengeToken) {
+    throw new Error(challenge.error || 'Failed to start sign-in challenge');
+  }
+
+  const signature = await account!.signMessage({ message: challenge.message });
+  const res = await fetch(`${SITE.api}/api/auth/session`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      address,
+      message: challenge.message,
+      signature,
+      challengeToken: challenge.challengeToken,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to verify wallet signature');
+  if (typeof data.token === 'string') writeStoredSessionToken(data.token);
+  return data;
+}
+
+export async function logoutSession(): Promise<void> {
+  writeStoredSessionToken(null);
+  await fetch(`${SITE.api}/api/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+  }).catch(() => {});
+}
