@@ -1,0 +1,318 @@
+/* RAWCHUNKS WRITER STUDIO RESPONSIVE BREAKPOINTS, COARSE HITBOXES & REDUCED MOTION */
+
+/* ==========================================================================
+   TABLET & BELOW (<= 1023px): IN-FLOW SETTINGS VIEW (Zero Trapped Drawers)
+   ========================================================================== */
+@media (max-width: 1023px) {
+  .compose-workspace.has-inspector {
+    display: block;
+  }
+
+  .compose-workspace.has-inspector .compose-stage {
+    display: none;
+  }
+
+  .compose-inspector {
+    max-width: 720px;
+    margin-inline: auto;
+    border-left: 0;
+    border-bottom: 0;
+    background: var(--bg);
+  }
+
+  .inspector-head {
+    padding: 14px var(--gutter);
+  }
+
+  .inspector-body {
+    padding: 16px var(--gutter) 48px;
+  }
+
+  .inspector-mobile-back {
+    display: inline-flex;
+  }
+
+  .inspector-desktop-close {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   COMPACT HEADER LOGO & 50px MOBILE BAR (<= 820px)
+   ========================================================================== */
+@media (max-width: 820px) {
+  :root {
+    --header-h: 50px;
+  }
+
+  .header-brand-logo {
+    display: none;
+  }
+
+  .header-brand-compact {
+    display: inline-flex;
+  }
+
+  .app-header {
+    padding: var(--sat) 14px 0;
+    gap: 10px;
+  }
+
+  .studio-nav {
+    gap: 14px;
+    margin-right: 6px;
+  }
+}
+
+/* ==========================================================================
+   MOBILE 375px BUDGET (<= 640px)
+   ========================================================================== */
+@media (max-width: 640px) {
+  .app-header {
+    padding: var(--sat) 10px 0;
+    gap: 8px;
+  }
+
+  .studio-nav {
+    gap: 10px;
+    margin-right: 0;
+  }
+
+  .compose-topbar {
+    padding: var(--sat) 10px 0;
+    gap: 4px;
+  }
+
+  .compose-topbar-left,
+  .compose-topbar-right {
+    gap: 4px;
+  }
+
+  .compose-back-btn {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .compose-back-label,
+  .compose-save-state,
+  .compose-bar-sep,
+  .compose-word-count,
+  .compose-view-switch,
+  .compose-btn-label {
+    display: none;
+  }
+
+  .compose-preview-icon-btn {
+    display: inline-flex;
+  }
+
+  .compose-bar-btn {
+    width: 30px;
+    padding: 0;
+  }
+
+  .compose-publish-btn {
+    padding: 0 9px;
+    font-size: 11px;
+  }
+
+  .compose-canvas-whisper {
+    display: flex;
+  }
+
+  /* Account chip collapses cleanly to avatar-only on small screens */
+  .btn-ghost.connect {
+    padding: 0;
+    width: var(--header-btn-h);
+    min-width: var(--header-btn-h);
+    gap: 0;
+  }
+
+  .btn-ghost.connect .connect-address {
+    display: none;
+  }
+
+  .editorial-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .editorial-tabs {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .editorial-tab {
+    padding: 4px 0 9px;
+    margin-bottom: -1px;
+  }
+
+  .editorial-controls {
+    width: 100%;
+  }
+
+  .editorial-search {
+    flex: 1 1 0;
+  }
+
+  .editorial-search-input {
+    width: 100%;
+  }
+
+  .story-row {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .story-thumb,
+  .story-thumb-fallback {
+    width: 60px;
+    height: 36px;
+  }
+
+  .story-excerpt {
+    display: none;
+  }
+
+  .team-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .team-role-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .social-editor-add {
+    grid-template-columns: 1fr;
+  }
+
+  .toast-stack {
+    left: 10px;
+    right: 10px;
+    bottom: calc(12px + var(--sab));
+    max-width: none;
+  }
+}
+
+/* ==========================================================================
+   COMPACT MOBILE TOOLBAR FOLD (<= 560px)
+   ========================================================================== */
+@media (max-width: 560px) {
+  .header-blog-link-label {
+    display: none;
+  }
+
+  .header-blog-link {
+    width: var(--header-btn-h);
+    padding: 0;
+  }
+
+  .compose-tool-secondary,
+  .compose-tool-text {
+    display: none;
+  }
+
+  .compose-more-mobile-only {
+    display: flex;
+  }
+
+  .modal-track-row {
+    flex-wrap: wrap;
+  }
+
+  .modal-track-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* ==========================================================================
+   COARSE TOUCH HITBOXES (>= 44x44px WITHOUT OVERFLOWING 375px)
+   ========================================================================== */
+@media (pointer: coarse) {
+  .compose-topbar {
+    min-height: calc(54px + var(--sat));
+  }
+
+  .compose-back-btn,
+  .compose-bar-btn,
+  .compose-publish-btn,
+  .compose-icon-btn,
+  .compose-ghost-btn,
+  .header-blog-link,
+  .btn-ghost.connect {
+    position: relative;
+  }
+
+  .compose-back-btn,
+  .compose-bar-btn,
+  .compose-publish-btn,
+  .compose-icon-btn {
+    min-height: 44px;
+    min-width: 38px;
+  }
+
+  .compose-back-btn::after,
+  .compose-bar-btn::after,
+  .compose-icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0 -3px;
+  }
+
+  .compose-tool-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .editorial-icon-btn,
+  .pager-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .header-blog-link,
+  .btn-ghost.connect {
+    min-height: 44px;
+    min-width: 36px;
+  }
+
+  .header-blog-link::after,
+  .btn-ghost.connect::after {
+    content: '';
+    position: absolute;
+    inset: 0 -4px;
+  }
+
+  .editorial-tab,
+  .editorial-filter-btn,
+  .inspector-row-btn,
+  .inspector-upload-btn,
+  .role-toggle-btn {
+    min-height: 44px;
+  }
+
+  .compose-ghost-btn::after {
+    content: '';
+    position: absolute;
+    inset: -9px -4px;
+  }
+}
+
+/* ==========================================================================
+   REDUCED MOTION
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

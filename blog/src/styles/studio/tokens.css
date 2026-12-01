@@ -1,0 +1,99 @@
+/* RAWCHUNKS WRITER STUDIO DESIGN TOKENS (1:1 landing/ harmony) */
+
+:root {
+  /* Brand Palette */
+  --primary: #00ff41;
+  --secondary: #ff00a0;
+  --accent: #00ccff;
+  --warning: #ffaa00;
+  --error: #ff0066;
+
+  /* Backgrounds & Surfaces */
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --surface-alt: #121212;
+  --surface-raised: #181818;
+  --surface-elevated: #121212;
+
+  /* Text Ramp */
+  --text: #ffffff;
+  --text-dim: #d4d4d4;
+  --text-secondary: #b8b8b8;
+  --text-muted: #8a8a8a;
+
+  /* Borders & Hairlines */
+  --border: #1f1f1f;
+  --border-subtle: #1f1f1f;
+  --border-strong: #3a3a3a;
+  --border-bright: #3a3a3a;
+  --border-dim: rgba(0, 255, 65, 0.28);
+  --border-active: #00ff41;
+
+  /* Typography */
+  --font-family: 'Courier New', Courier, monospace;
+  --font-mono: 'Courier New', Courier, monospace;
+  --letter-spacing-tight: 0.02em;
+  --letter-spacing-base: 0.06em;
+  --letter-spacing-wide: 0.1em;
+
+  /* Type Scale */
+  --font-xs: 0.75rem;
+  --font-sm: 0.8125rem;
+  --font-md: 0.875rem;
+  --font-base: 0.9375rem;
+  --font-lg: 1.125rem;
+  --font-xl: 1.5rem;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* Structural Layout */
+  --header-h: 56px;
+  --header-btn-h: 32px;
+  --canvas-w: 68ch;
+  --page-w: 960px;
+  --gutter: clamp(16px, 3.5vw, 44px);
+  --radius: 2px;
+
+  /* Spacing */
+  --space-2xs: 4px;
+  --space-xs: 6px;
+  --space-sm: 10px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 36px;
+
+  /* Button Dimensions */
+  --btn-h-xs: 28px;
+  --btn-h-sm: 32px;
+  --btn-h-md: 38px;
+  --btn-h-lg: 44px;
+
+  --btn-pad-xs: 4px 8px;
+  --btn-pad-sm: 6px 12px;
+  --btn-pad-md: 8px 16px;
+  --btn-pad-lg: 10px 22px;
+
+  --btn-font-xs: 0.75rem;
+  --btn-font-sm: 0.75rem;
+  --btn-font-md: 0.8125rem;
+  --btn-font-lg: 0.875rem;
+
+  /* Modal Width */
+  --modal-w: min(94vw, 520px);
+
+  /* Safe Area Insets */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
+  /* Layer Scale */
+  --z-header: 50;
+  --z-float: 60;
+  --z-popover: 900;
+  --z-sheet: 920;
+  --z-toast: 960;
+  --z-modal: 1000;
+  --z-tooltip: 10000;
+}

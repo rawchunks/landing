@@ -1,0 +1,168 @@
+/* RAWCHUNKS WRITER STUDIO SHELL & NAVIGATION HEADER (Landing Parity) */
+
+.app-viewport {
+  width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg);
+}
+
+/* ==========================================================================
+   APP HEADER (Rendered on Stories & Team; hidden in Write mode)
+   ========================================================================== */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  width: 100%;
+  min-height: calc(var(--header-h) + var(--sat));
+  padding: var(--sat) var(--gutter) 0;
+  background-color: rgba(0, 0, 0, 0.92);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.header-brand {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.header-brand-logo {
+  display: block;
+  width: clamp(180px, 15vw, 206px);
+  height: auto;
+}
+
+.header-brand-compact {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-brand-icon {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.header-brand-word {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+/* Clean Hairline Inline Navigation */
+.studio-nav {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(14px, 2vw, 24px);
+  margin-left: auto;
+  margin-right: clamp(8px, 1.5vw, 20px);
+  align-self: stretch;
+}
+
+.studio-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
+  min-height: var(--header-h);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.studio-nav-link.active,
+.studio-nav-link[aria-current='page'] {
+  color: var(--primary);
+  font-weight: 700;
+  border-bottom-color: var(--primary);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.header-blog-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--header-btn-h);
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 150ms var(--ease-out), color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .studio-nav-link:hover {
+    color: var(--text);
+  }
+
+  .studio-nav-link.active:hover,
+  .studio-nav-link[aria-current='page']:hover {
+    color: var(--primary);
+  }
+
+  .header-blog-link:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    background-color: var(--surface);
+  }
+}
+
+/* ==========================================================================
+   MAIN DOCUMENT FLOW CONTAINER
+   ========================================================================== */
+.main-viewport {
+  flex: 1 0 auto;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-pane {
+  flex: 1 0 auto;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-pane[hidden] {
+  display: none;
+}
