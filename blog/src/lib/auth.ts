@@ -1,0 +1,108 @@
+import { createThirdwebClient, type ThirdwebClient } from 'thirdweb';
+import { darkTheme } from 'thirdweb/react';
+import { createWallet, inAppWallet } from 'thirdweb/wallets';
+import type { Account, Wallet } from 'thirdweb/wallets';
+import { SITE } from './site';
+
+const SESSION_STORAGE_KEY = 'rc_blog_session';
+
+export const BUILD_THIRDWEB_CLIENT_ID =
+  ((import.meta as any).env?.VITE_THIRDWEB_CLIENT_ID || '').trim();
+
+const clientCache = new Map<string, ThirdwebClient>();
+
+export function getThirdwebClient(clientId?: string | null): ThirdwebClient | null {
+  const id = (clientId || BUILD_THIRDWEB_CLIENT_ID || '').trim();
+  if (!id) return null;
+  let existing = clientCache.get(id);
+  if (!existing) {
+    existing = createThirdwebClient({ clientId: id });
+    clientCache.set(id, existing);
+  }
+  return existing;
+}
+
+export const thirdwebTheme = darkTheme({
+  colors: {
+    primaryButtonBg: '#00ff41',
+    primaryButtonText: '#050505',
+    accentButtonBg: '#00ff41',
+    accentButtonText: '#050505',
+    accentText: '#00ff41',
+    borderColor: 'rgba(0, 255, 65, 0.25)',
+    separatorLine: 'rgba(255, 255, 255, 0.08)',
+    modalBg: '#09090e',
+    modalOverlayBg: 'rgba(0, 0, 0, 0.88)',
+    inputAutofillBg: '#101016',
+    secondaryButtonBg: '#101016',
+    secondaryButtonHoverBg: '#181824',
+    secondaryButtonText: '#ffffff',
+    connectedButtonBg: '#09090e',
+    connectedButtonBgHover: '#101016',
+    secondaryText: '#888899',
+    primaryText: '#ffffff',
+    danger: '#ff0055',
+    success: '#00ff41',
+    selectedTextBg: 'rgba(0, 255, 65, 0.15)',
+    selectedTextColor: '#00ff41',
+    skeletonBg: '#15151b',
+    tertiaryBg: '#09090e',
+    tooltipBg: '#101016',
+    tooltipText: '#ffffff',
+    scrollbarBg: '#101016',
+    secondaryIconColor: '#888899',
+    secondaryIconHoverBg: '#181824',
+    secondaryIconHoverColor: '#00ff41',
+  },
+  fontFamily: "var(--font-family, 'Courier New', Courier, monospace)",
+});
+
+export function createEditorialWallets() {
+  return [
+    inAppWallet({
+      auth: {
+        options: ['google', 'github', 'discord', 'x', 'farcaster', 'email', 'passkey'],
+      },
+    }),
+    createWallet('io.metamask'),
+    createWallet('com.coinbase.wallet'),
+    createWallet('walletConnect'),
+    createWallet('io.rabby'),
+    createWallet('me.rainbow'),
+  ];
+}
+
+export interface CachedIdentity {
+  address: string;
+  evmAddress: string | null;
+  svmAddress: string | null;
+  nickname: string | null;
+  avatar: string | null;
+  isAdmin: boolean;
+  isWriter: boolean;
+}
+
+export function readIdentityCookie(): CachedIdentity | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const match = document.cookie
+      .split(';')
+      .map((s) => s.trim())
+      .find((s) => s.startsWith('rc_identity='));
+    if (!match) return null;
+    const raw = decodeURIComponent(match.slice('rc_identity='.length));
+    const parsed = JSON.parse(raw) as Partial<CachedIdentity>;
+    if (!parsed?.address) return null;
+    return {
+      address: parsed.address,
+      evmAddress: parsed.evmAddress ?? null,
+      svmAddress: parsed.svmAddress ?? null,
+      nickname: parsed.nickname ?? null,
+      avatar: parsed.avatar ?? null,
+      isAdmin: Boolean(parsed.isAdmin),
+      isWriter: Boolean(parsed.isWriter),
+    };
+  } catch {
+    return null;
+  }
+}
