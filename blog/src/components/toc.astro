@@ -1,0 +1,88 @@
+---
+import type { MarkdownHeading } from 'astro';
+
+interface Props {
+  headings: MarkdownHeading[];
+  variant?: 'mobile' | 'desktop';
+}
+
+const { headings, variant } = Astro.props;
+const items = headings.filter((h) => h.depth === 2 || h.depth === 3);
+const showDesktop = items.length > 0 && (!variant || variant === 'desktop');
+const showMobile = items.length > 0 && (!variant || variant === 'mobile');
+---
+
+{showDesktop && (
+  <aside class="toc-desktop" data-toc-desktop aria-label="Table of contents">
+    <p class="toc-title">On this page</p>
+    <ol class="toc-list">
+      {items.map((item) => (
+        <li class={item.depth === 3 ? 'toc-item-sub' : undefined}>
+          <a href={`#${item.slug}`}>{item.text}</a>
+        </li>
+      ))}
+    </ol>
+  </aside>
+)}
+
+{showMobile && (
+  <div class="toc-mobile">
+    <details class="accordion-item">
+      <summary>On this page ({items.length})</summary>
+      <div class="accordion-body">
+        <ol class="toc-list">
+          {items.map((item) => (
+            <li class={item.depth === 3 ? 'toc-item-sub' : undefined}>
+              <a href={`#${item.slug}`}>{item.text}</a>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </details>
+  </div>
+)}
+
+{showDesktop && (
+  <script is:inline>
+    (() => {
+      const toc = document.querySelector('[data-toc-desktop]');
+      if (!toc || toc.dataset.bound === '1') return;
+      toc.dataset.bound = '1';
+      const entries = Array.from(toc.querySelectorAll('a[href^="#"]'))
+        .map((link) => {
+          const id = link.getAttribute('href')?.slice(1);
+          const target = id ? document.getElementById(id) : null;
+          return target ? { link, target } : null;
+        })
+        .filter(Boolean);
+      if (!entries.length || typeof IntersectionObserver === 'undefined') return;
+
+      const setActive = (id) => {
+        for (const item of entries) {
+          if (item.target.id === id) item.link.setAttribute('aria-current', 'location');
+          else item.link.removeAttribute('aria-current');
+        }
+      };
+
+      const visible = new Map();
+      const observer = new IntersectionObserver(
+        (records) => {
+          for (const rec of records) {
+            if (rec.isIntersecting) visible.set(rec.target.id, rec.boundingClientRect.top);
+            else visible.delete(rec.target.id);
+          }
+          if (visible.size > 0) {
+            const topId = Array.from(visible.entries()).sort((a, b) => a[1] - b[1])[0][0];
+            setActive(topId);
+          } else {
+            const passed = entries.filter((e) => e.target.getBoundingClientRect().top <= 120);
+            if (passed.length) setActive(passed[passed.length - 1].target.id);
+          }
+        },
+        { rootMargin: '-72px 0px -65% 0px', threshold: 0 },
+      );
+
+      for (const item of entries) observer.observe(item.target);
+    })();
+  </script>
+)}

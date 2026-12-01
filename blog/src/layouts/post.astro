@@ -1,0 +1,215 @@
+---
+import Base from './base.astro';
+import Toc from '../components/toc.astro';
+import Card from '../components/card.astro';
+import Embed from '../components/embed.astro';
+import { SITE, absolute, href } from '../lib/site';
+import { formatDate, slugify, type Story } from '../lib/posts';
+import type { Heading } from '../lib/render';
+import { postGraph } from '../lib/schema';
+
+interface Props {
+  post: Story;
+  headings: Heading[];
+  related: Story[];
+  newer: Story | null;
+  older: Story | null;
+}
+
+const { post, headings, related, newer, older } = Astro.props;
+const canonical = post.canonical ?? absolute(post.slug);
+const image = post.cover
+  ? new URL(post.cover, SITE.origin).toString()
+  : absolute(`og/${post.slug}.png`);
+const markdownUrl = absolute(`${post.slug}.md`);
+const schema = postGraph(post, canonical, image);
+const primaryTag = post.tags[0] ?? null;
+const authorHref = href(`author/${encodeURIComponent(post.author.handle)}`);
+const hasToc = headings.some((h) => h.depth === 2 || h.depth === 3);
+---
+
+<Base
+  title={post.title}
+  description={post.description}
+  canonical={canonical}
+  image={image}
+  schema={schema}
+  type="article"
+  markdownUrl={markdownUrl}
+  published={post.published}
+  updated={post.updated}
+  author={post.author.name}
+  tags={post.tags}
+>
+  <nav class={`breadcrumb is-article-crumb${hasToc ? ' has-toc' : ''}`} aria-label="Breadcrumb">
+    <a href={href()}>Blog</a>
+    {primaryTag && (
+      <>
+        <span aria-hidden="true">/</span>
+        <a href={href(`topic/${slugify(primaryTag)}`)}>{primaryTag}</a>
+      </>
+    )}
+  </nav>
+
+  <div class={`article-layout${hasToc ? ' has-toc' : ''}`}>
+    <article>
+      <header class="article-head">
+        {post.tags.length > 0 && (
+          <div class="article-topics">
+            {post.tags.map((tag) => (
+              <a class="topic-badge" href={href(`topic/${slugify(tag)}`)}>#{tag}</a>
+            ))}
+          </div>
+        )}
+
+        <h1>{post.title}</h1>
+        <p class="article-desc">{post.description}</p>
+
+        <div class="article-byline">
+          <a class="author-inline" href={authorHref}>
+            {post.author.avatar ? (
+              <img
+                src={post.author.avatar}
+                alt={post.author.name}
+                class="author-avatar-sm"
+                width="26"
+                height="26"
+              />
+            ) : (
+              <span class="author-avatar-fallback" aria-hidden="true">
+                {post.author.name.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <strong>{post.author.name}</strong>
+          </a>
+          <span aria-hidden="true">·</span>
+          <time datetime={post.published.toISOString()}>{formatDate(post.published)}</time>
+          {post.updated && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>
+                Updated <time datetime={post.updated.toISOString()}>{formatDate(post.updated)}</time>
+              </span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span>{post.readingMinutes} min read</span>
+        </div>
+      </header>
+
+      {post.cover && (
+        <img
+          src={post.cover}
+          alt={post.coverAlt ?? post.title}
+          class="article-cover"
+          width="1200"
+          height="675"
+          fetchpriority="high"
+        />
+      )}
+
+      {post.tldr && (
+        <section class="tldr-box" aria-label="Key takeaways">
+          <p class="tldr-label">Key takeaways</p>
+          <p>{post.tldr}</p>
+        </section>
+      )}
+
+      {post.track && <Embed track={post.track} />}
+
+      <Toc headings={headings} variant="mobile" />
+
+      <div class="prose">
+        <slot />
+      </div>
+
+      {post.faqs.length > 0 && (
+        <section class="faq-section" aria-labelledby="faq-heading">
+          <h2 id="faq-heading">Questions &amp; Answers</h2>
+          {post.faqs.map((faq) => (
+            <details class="accordion-item">
+              <summary>{faq.q}</summary>
+              <div class="accordion-body">
+                <p>{faq.a}</p>
+              </div>
+            </details>
+          ))}
+        </section>
+      )}
+
+      <aside class="author-card" aria-label="About the author">
+        <div class="author-card-main">
+          {post.author.avatar ? (
+            <img
+              src={post.author.avatar}
+              alt={post.author.name}
+              class="author-avatar-lg"
+              width="52"
+              height="52"
+              loading="lazy"
+            />
+          ) : (
+            <span class="author-avatar-fallback author-avatar-lg" aria-hidden="true">
+              {post.author.name.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <div class="author-card-copy">
+            <a class="author-card-name" href={authorHref}>{post.author.name}</a>
+            {post.author.bio && <p class="author-card-bio">{post.author.bio}</p>}
+            {post.author.socials.length > 0 && (
+              <div class="author-socials">
+                {post.author.socials.map((s) => (
+                  <a href={s.url} target="_blank" rel="noopener noreferrer" class="author-social-pill">
+                    <span>{s.platform.toUpperCase()}</span>
+                    <span>{s.handle}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <div class="author-card-actions">
+          <a class="pill" href={authorHref}>All stories</a>
+          <a class="button button-sm" href={post.author.url} target="_blank" rel="noopener noreferrer">
+            Rawchunks ↗
+          </a>
+        </div>
+      </aside>
+
+      {(newer || older) && (
+        <nav class="story-pager" aria-label="Adjacent stories">
+          {newer ? (
+            <a class="pager-link" href={href(newer.slug)}>
+              <span class="pager-dir">← Newer</span>
+              <strong>{newer.title}</strong>
+            </a>
+          ) : (
+            <span />
+          )}
+          {older ? (
+            <a class="pager-link pager-next" href={href(older.slug)}>
+              <span class="pager-dir">Older →</span>
+              <strong>{older.title}</strong>
+            </a>
+          ) : (
+            <span />
+          )}
+        </nav>
+      )}
+    </article>
+
+    {hasToc && <Toc headings={headings} variant="desktop" />}
+  </div>
+
+  {related.length > 0 && (
+    <section class="related-section" aria-labelledby="related-heading">
+      <div class="section-bar">
+        <h2 id="related-heading">More to read</h2>
+        <a class="section-link" href={href()}>All stories →</a>
+      </div>
+      <div class="post-grid">
+        {related.map((item) => <Card post={item} />)}
+      </div>
+    </section>
+  )}
+</Base>

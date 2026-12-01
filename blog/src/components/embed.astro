@@ -1,0 +1,11 @@
+---
+import { Player } from './player';
+
+interface Props {
+  track: string;
+}
+
+const { track } = Astro.props;
+---
+
+<Player client:visible track={track} />

@@ -1,0 +1,90 @@
+---
+import { getEntry, render } from 'astro:content';
+import Base from '../layouts/base.astro';
+import PostLayout from '../layouts/post.astro';
+import Callout from '../components/callout.astro';
+import Embed from '../components/embed.astro';
+import { SITE, absolute, href } from '../lib/site';
+import { findBySlug, list, neighbors, related } from '../lib/posts';
+import { renderMarkdown, type Block } from '../lib/render';
+import { indexGraph } from '../lib/schema';
+
+const slug = (Astro.params.slug || '').trim();
+const post = await findBySlug(slug);
+
+if (!post) {
+  Astro.response.status = 404;
+}
+
+const allPosts = post ? await list() : [];
+const relatedPosts = post ? related(post, allPosts, 3) : [];
+const adj = post ? neighbors(post, allPosts) : { newer: null, older: null };
+
+let mdxContent: any = null;
+let headings: { depth: number; slug: string; text: string }[] = [];
+let blocks: Block[] = [];
+
+if (post) {
+  if (post.source === 'mdx') {
+    const entry = await getEntry('posts', post.slug);
+    if (entry) {
+      const rendered = await render(entry);
+      mdxContent = rendered.Content;
+      headings = rendered.headings;
+    }
+  }
+  if (!mdxContent) {
+    const rendered = renderMarkdown(post.body);
+    blocks = rendered.blocks;
+    headings = rendered.headings;
+  }
+}
+---
+
+{post ? (
+  <PostLayout
+    post={post}
+    headings={headings}
+    related={relatedPosts}
+    newer={adj.newer}
+    older={adj.older}
+  >
+    {mdxContent ? (
+      <Fragment>
+        {(() => {
+          const Content = mdxContent;
+          return <Content components={{ Callout, Player: Embed }} />;
+        })()}
+      </Fragment>
+    ) : (
+      <Fragment>
+        {blocks.map((block) =>
+          block.kind === 'track' ? (
+            <Embed track={block.track} />
+          ) : (
+            <Fragment set:html={block.html} />
+          ),
+        )}
+      </Fragment>
+    )}
+  </PostLayout>
+) : (
+  <Base
+    title="Story not found"
+    description="The requested article could not be found."
+    canonical={absolute(slug)}
+    image={absolute('og/index.png')}
+    schema={indexGraph([])}
+    noindex
+  >
+    <section class="calm-empty">
+      <span class="eyebrow">404</span>
+      <h1>Story not found</h1>
+      <p>This article may have been moved or unpublished.</p>
+      <div class="empty-actions">
+        <a class="button button-sm" href={href()}>Back to blog</a>
+        <a class="pill" href={SITE.origin}>Rawchunks home</a>
+      </div>
+    </section>
+  </Base>
+)}
