@@ -42,7 +42,15 @@ export function rawchunksOAuthBridge(): void {
     }
   };
 
+  let expectedApiOrigin: string | null = null;
+  try {
+    expectedApiOrigin = new URL(SITE.api).origin;
+  } catch {
+    expectedApiOrigin = null;
+  }
+
   window.addEventListener('message', (event: MessageEvent) => {
+    if (!expectedApiOrigin || event.origin !== expectedApiOrigin) return;
     const data = event.data;
     if (!data || typeof data !== 'object' || data.source !== 'rawchunks-oauth') return;
     window.dispatchEvent(
