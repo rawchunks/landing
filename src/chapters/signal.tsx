@@ -64,11 +64,11 @@ export const Signal: React.FC<Props> = ({ onNext }) => {
             as="h1"
             id="heading-signal"
             tabIndex={-1}
-            text="RAW CHUNKS. YOUR OWN SOUND."
+            text="CREATE AT YOUR OWN CONDITIONS."
             className="chapter-title is-hero"
           />
           <p className="chapter-copy">
-            Write, split stems, rework any bar, direct music videos, and keep 80% of every stream and remix. No subscriptions.
+            Generate your tracks & lyrics from a simple "vibe." Publish them, and earn with every stream and remix. No subscriptions, no ads. Ever.
           </p>
 
           <div className="signal-strip" role="region" aria-label="Active record">
