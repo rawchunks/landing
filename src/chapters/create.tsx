@@ -7,7 +7,7 @@ const LAYERS: readonly { id: CreateFocus; label: string; detail: string; hex: nu
     id: 0,
     label: 'SONGWRITER',
     detail:
-      'Bring text, a photo, or a 30-second mic hum. Songwriter streams an editable title, brief, tagged lyrics, BPM, key, and cover art.',
+      'Input text, a picture, or just a "hum." Songwriter returns your song DNA, with lyrics, genre and production tags. Complete with title and cover art. For $0.03.',
     hex: 0x00ff41,
   },
   {
@@ -43,10 +43,10 @@ export const Create: React.FC = () => {
       <div className="chapter-body">
         <div className="chapter-copy-block" data-ui>
           <h2 id="heading-create" tabIndex={-1} className="chapter-title">
-            From a raw spark to an editable song.
+            A SONG THAT TRULY REPRESENTS YOU.
           </h2>
           <p className="chapter-copy">
-            Never a slot machine. Shape structure, voice, and controls before and after you render.
+            Use more than 250 [tags] to control any single aspect of your songs. From the genres and voice nuances of each stanza, down to style, recording and surrounding noises.
           </p>
 
           <div className="create-tabs" role="tablist" aria-label="Creation capabilities">
