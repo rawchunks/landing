@@ -19,10 +19,10 @@ export const Stems: React.FC = () => {
       <div className="chapter-body">
         <div className="chapter-copy-block" data-ui>
           <h2 id="heading-stems" tabIndex={-1} className="chapter-title">
-            Split any track into isolated stems.
+            GRANULAR CONTROL. PHYSICAL SEPARATION.
           </h2>
           <p className="chapter-copy">
-            Isolate vocals, drums, bass, synths, and fine instruments into live lanes, or extract any slice as a WAV take.
+            Split any track into isolated stems: vocals, drums, bass, synths, and fine instruments into live lanes. Or sample and generate new ones from scratch.
           </p>
 
           <div className="stem-grid" role="group" aria-label="Stem mixer">
