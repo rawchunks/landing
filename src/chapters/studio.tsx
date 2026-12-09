@@ -10,12 +10,12 @@ const TABS: readonly { id: StudioTab; label: string }[] = [
 ] as const;
 
 const TOOLS: readonly { title: string; detail: string; hex: number }[] = [
-  { title: 'Rework', detail: 'Regenerate selected bars', hex: 0x00ff41 },
-  { title: 'Layer & Accompany', detail: 'Add part or full band', hex: 0x00ccff },
+  { title: 'Edit', detail: 'Regenerate selected sections', hex: 0x00ff41 },
+  { title: 'Layer & Accompany', detail: 'Add new instruments or full band', hex: 0x00ccff },
   { title: 'Extend & Restyle', detail: 'Continue or full cover', hex: 0xff00a0 },
   { title: 'Wave Sculpt', detail: 'Drag peaks, curves & fades', hex: 0xffaa00 },
   { title: 'Synced Lyrics', detail: 'Click any word to seek', hex: 0x00ccff },
-  { title: 'Takes & Commits', detail: 'Compare #TK vs ORG', hex: 0x00ff41 },
+  { title: 'Takes & Commits', detail: 'Layer-up or compare #TK extracts', hex: 0x00ff41 },
 ] as const;
 
 const PADS: readonly { drum: Drum; label: string; key: string; hex: number }[] = [
@@ -121,10 +121,10 @@ export const Studio: React.FC = () => {
       <div className="chapter-body">
         <div className="chapter-copy-block" data-ui>
           <h2 id="heading-studio" tabIndex={-1} className="chapter-title">
-            Rework bar nine. Keep the rest.
+            FROM RAW CHUNKS TO A STUDIO RELEASE.
           </h2>
           <p className="chapter-copy">
-            Drag the 3D waveform to loop any passage, then edit surgically, play live instruments, or mix with 9 FX.
+            Professional DAW studio to control & edit any layer with down to millisecond control. Remix, add new instruments and FX, or shape your song's waveforms with your finger to hear it change in real-time.
           </p>
 
           <div className="studio-bar">
