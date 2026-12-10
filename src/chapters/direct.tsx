@@ -1,12 +1,32 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { marketUrl } from '../lib/catalog';
 import { useStudio, type CutStyle } from '../lib/studio';
 import { emitSparks } from '../scene/bridge';
 
-const CUTS: readonly { id: CutStyle; label: string; hex: number }[] = [
-  { id: 'cut', label: 'DIRECTOR', hex: 0x00ff41 },
-  { id: 'whip', label: 'STORYBOARD', hex: 0x00ccff },
-  { id: 'punch', label: 'EDITOR CUT', hex: 0xff00a0 },
+const COMPACT_QUERY = '(max-width: 899px)';
+
+const CUTS: readonly { id: CutStyle; label: string; detail: string; hex: number }[] = [
+  {
+    id: 'cut',
+    label: 'DIRECTOR',
+    detail:
+      'Arrange [Intro] [Verse] [Chorus] [Drop] [Silence] blocks and vocal delivery cues. Dial tempo (40–220 BPM), key, scale, and duration (15–300s).',
+    hex: 0x00ff41,
+  },
+  {
+    id: 'whip',
+    label: 'STORYBOARD',
+    detail:
+      'Upload a vocal reference (up to 4 min) or Save Voice from any track. Reuse that singer across future records with 10–100% resemblance.',
+    hex: 0x00ccff,
+  },
+  {
+    id: 'punch',
+    label: 'EDITOR CUT',
+    detail:
+      'Fast sketches ($0.05) for rapid ideation or Master renders ($0.10) for release-grade density. Pay-per-use credits or USDC.',
+    hex: 0xffaa00,
+  },
 ] as const;
 
 export const Direct: React.FC = () => {
