@@ -40,80 +40,181 @@ export const Direct: React.FC = () => {
     playTick,
   } = useStudio();
 
+  const [compact, setCompact] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(COMPACT_QUERY).matches,
+  );
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const panelRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  
+
+  useEffect(() => {
+    const cleanups: (() => void)[] = [];
+    for (let i = 0; i < CUTS.length; i++) {
+      const panel = panelRefs.current[i];
+      if (!panel) continue;
+      const item = CUTS[i];
+      const onMatch = () => setCutStyle(item.id);
+      panel.addEventListener('beforematch', onMatch);
+      cleanups.push(() => panel.removeEventListener('beforematch', onMatch));
+    }
+    return () => cleanups.forEach((fn) => fn());
+  }, [setCutStyle]);
+
+  useEffect(() => {
+    for (let i = 0; i < CUTS.length; i++) {
+      const panel = panelRefs.current[i];
+      if (!panel) continue;
+      if (CUTS[i].id === cutStyle) {
+        panel.removeAttribute('hidden');
+      } else {
+        panel.setAttribute('hidden', 'until-found');
+      }
+    }
+  }, [cutStyle]);
+
   const reel = videoTracks.slice(0, 3);
+  const activeIdx = Math.max(
+    0,
+    CUTS.findIndex((item) => item.id === cutStyle),
+  );
+
+  const selectCut = (idx: number, moveFocus = false) => {
+    const item = CUTS[idx];
+    if (!item) return;
+    setCutStyle(item.id);
+    emitSparks(0, 0.1, 0, item.hex, 24, 1.3);
+    if (moveFocus) tabRefs.current[idx]?.focus();
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    let nextIdx = -1;
+    if (event.key === 'ArrowRight') {
+      nextIdx = (activeIdx + 1) % CUTS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIdx = (activeIdx - 1 + CUTS.length) % CUTS.length;
+    } else if (event.key === 'Home') {
+      nextIdx = 0;
+    } else if (event.key === 'End') {
+      nextIdx = CUTS.length - 1;
+    }
+    if (nextIdx >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      selectCut(nextIdx, true);
+    }
+  };
+
+  const copyBlock = (
+    <div key="copy" className="chapter-copy-block" data-ui>
+      <h2 id="heading-direct" tabIndex={-1} className="chapter-title">
+        A VIDEO PRODUCTION CREW FOR YOUR SONG.
+      </h2>
+      <p className="chapter-copy">
+        A Director to lock storyboards, visual refs, and real-time scenes synced to your beat & lyrics. A Producer to assemble quality and transitions. At $0.50 per song-minute. Infinite
+      </p>
+
+      <div
+        className="create-tabs is-triple"
+        role="tablist"
+        aria-label="Video production modes"
+        onKeyDown={handleTabKeyDown}
+      >
+        {CUTS.map((item, idx) => {
+          const selected = idx === activeIdx;
+          return (
+            <button
+              key={item.id}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-direct-${item.id}`}
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              className={`create-tab ${selected ? 'is-active' : ''}`}
+              onClick={() => selectCut(idx)}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="detail-stack">
+        {CUTS.map((item, idx) => {
+          const selected = idx === activeIdx;
+          return (
+            <div
+              key={item.id}
+              ref={(el) => {
+                panelRefs.current[idx] = el;
+              }}
+              id={`panel-direct-${item.id}`}
+              role="tabpanel"
+              aria-labelledby={`tab-direct-${item.id}`}
+              tabIndex={selected ? 0 : undefined}
+              hidden={selected ? undefined : ('until-found' as unknown as boolean)}
+              className="detail-panel"
+            >
+              <div className="create-detail">
+                <p className="create-detail-text">{item.detail}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const reelBlock =
+    reel.length > 0 ? (
+      <div key="reel" className="video-reel" data-ui>
+        <div className="video-reel-head">
+          <span className="video-badge">LIVE VIDEO</span>
+          {activeVideoTrack && (
+            <a
+              href={marketUrl(activeVideoTrack)}
+              target="_blank"
+              rel="noreferrer"
+              className="video-watch"
+            >
+              Watch full <span aria-hidden="true">↗</span>
+            </a>
+          )}
+        </div>
+
+        <div className="video-reel-chips" role="group" aria-label="Published music videos">
+          {reel.map((track) => {
+            const active = activeVideoTrack?.id === track.id;
+            return (
+              <button
+                key={track.id}
+                type="button"
+                className={`reel-chip ${active ? 'is-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => {
+                  playTick('tap');
+                  playTrack(track, playing);
+                  emitSparks(0, 0.1, 0, 0x00ff41, 22, 1.2);
+                }}
+              >
+                <span className="reel-dot" aria-hidden="true" />
+                <span className="reel-title">{track.title}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
 
   return (
     <section id="direct" className="snap-section chapter-direct" aria-labelledby="heading-direct">
       <div className="chapter-scrim" aria-hidden="true" />
       <div className="chapter-body">
-        <div className="chapter-copy-block" data-ui>
-          <h2 id="heading-direct" tabIndex={-1} className="chapter-title">
-            Direct the music video on the same beat.
-          </h2>
-          <p className="chapter-copy">
-            Lock storyboards, transitions, and beat accents to your stems and synced lyrics, then ship straight to your song page.
-          </p>
-
-          <div className="cut-group" role="group" aria-label="Video cut style">
-            {CUTS.map((item) => {
-              const active = cutStyle === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`cut-btn ${active ? 'is-active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() => {
-                    setCutStyle(item.id);
-                    emitSparks(0, 0.1, 0, item.hex, 24, 1.3);
-                  }}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {reel.length > 0 && (
-            <div className="video-reel">
-              <div className="video-reel-head">
-                <span className="video-badge">LIVE VIDEO</span>
-                {activeVideoTrack && (
-                  <a
-                    href={marketUrl(activeVideoTrack)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="video-watch"
-                  >
-                    Watch full <span aria-hidden="true">↗</span>
-                  </a>
-                )}
-              </div>
-
-              <div className="video-reel-chips" role="group" aria-label="Published music videos">
-                {reel.map((track) => {
-                  const active = activeVideoTrack?.id === track.id;
-                  return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      className={`reel-chip ${active ? 'is-active' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => {
-                        playTick('tap');
-                        playTrack(track, playing);
-                        emitSparks(0, 0.1, 0, 0x00ff41, 22, 1.2);
-                      }}
-                    >
-                      <span className="reel-dot" aria-hidden="true" />
-                      <span className="reel-title">{track.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+        {copyBlock}
+            {reelBlock}
       </div>
     </section>
   );
