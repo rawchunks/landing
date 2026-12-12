@@ -1717,9 +1717,8 @@ pre {
     color: #000000;
   }
 
-  .create-tab:not(.is-active):hover,
+  .create-tab:not(.is-active):not([aria-selected='true']):hover,
   .tab-btn:not(.is-active):hover,
-  .cut-btn:not(.is-active):hover,
   .stem-solo:not(.is-active):hover {
     color: var(--text);
   }
@@ -1804,11 +1803,16 @@ pre {
 
   .footer-nav a::after,
   .action-link::after,
-  .video-watch::after,
   .panel-link::after {
     content: '';
     position: absolute;
     inset: -11px -4px;
+  }
+
+  .video-watch::after {
+    content: '';
+    position: absolute;
+    inset: -11px 0;
   }
 
   .pager-btn::after,
@@ -1835,7 +1839,6 @@ pre {
 
   .create-tab,
   .tab-btn,
-  .cut-btn,
   .reel-chip,
   .clear-loop-btn,
   .stem-main,
@@ -1947,9 +1950,31 @@ pre {
 
   .chapter-create .chapter-body,
   .chapter-stems .chapter-body,
-  .chapter-studio .chapter-body,
-  .chapter-direct .chapter-body {
+  .chapter-studio .chapter-body {
     padding-bottom: calc(var(--deck-h) + env(safe-area-inset-bottom, 0px) + 8px);
+  }
+
+  .chapter-direct .chapter-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: 10px;
+    padding: clamp(160px, calc(37svh - var(--header-h) + 16px), 400px) 16px
+      calc(var(--deck-h) + env(safe-area-inset-bottom, 0px) + 8px);
+  }
+
+  .chapter-direct .video-reel {
+    grid-column: auto;
+    justify-self: auto;
+    align-self: center;
+    inline-size: min(calc(100% - 40px), 530px);
+    margin-block-start: 0;
+  }
+
+  .chapter-direct .chapter-copy-block {
+    max-width: 100%;
+    margin-block-start: auto;
   }
 
   .chapter-own .chapter-body {
@@ -2017,14 +2042,8 @@ pre {
     padding: 6px;
   }
 
-  .cut-group,
   .own-tabs {
     width: 100%;
-  }
-
-  .cut-btn {
-    padding: 7px 6px;
-    font-size: 10px;
   }
 
   .reel-chip {
@@ -2158,8 +2177,9 @@ pre {
     margin-bottom: 2px;
   }
 
-  .direct-specs .chapter-spec:last-child {
-    display: none;
+  .chapter-direct .chapter-body {
+    gap: 6px;
+    padding-top: clamp(150px, calc(37svh - var(--header-h) + 14px), 210px);
   }
 }
 

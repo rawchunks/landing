@@ -46,7 +46,13 @@ export const Direct: React.FC = () => {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const panelRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  
+  useEffect(() => {
+    const mq = window.matchMedia(COMPACT_QUERY);
+    const sync = () => setCompact(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     const cleanups: (() => void)[] = [];
@@ -213,8 +219,17 @@ export const Direct: React.FC = () => {
     <section id="direct" className="snap-section chapter-direct" aria-labelledby="heading-direct">
       <div className="chapter-scrim" aria-hidden="true" />
       <div className="chapter-body">
-        {copyBlock}
+        {compact ? (
+          <>
             {reelBlock}
+            {copyBlock}
+          </>
+        ) : (
+          <>
+            {copyBlock}
+            {reelBlock}
+          </>
+        )}
       </div>
     </section>
   );

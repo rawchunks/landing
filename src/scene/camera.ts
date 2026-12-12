@@ -353,7 +353,38 @@ export class Rig {
 
     // Analytical NDC Safe-Zone minZ guarantee
     const minDist = computeMinZ(radius, vFov, aspect, safeHalfW, safeHalfH);
-    const finalDist = minDist * pullMul;
+    let finalDist = minDist * pullMul;
+
+    // Chapter 4 (DIRECT): cinema arc + LIVE VIDEO controller alignment
+    const directW = 1 - smooth01(0.0, 0.72, Math.abs(this.evalScroll - 4.0));
+    if (directW > 0.001) {
+      const tanHalfDir = Math.max(Math.tan(vFov * 0.5 * DEG2RAD), 0.04);
+      if (isDesktop) {
+        // Keep desktop screen size identical, lift screens + rail so [screens + rail + LIVE VIDEO]
+        // centers vertically alongside the left copy/tabs/detail block
+        const liftedNdcY = ndcCenterY + 0.084;
+        ndcCenterY = lerp(ndcCenterY, liftedNdcY, directW);
+      } else {
+        // Mobile / tablet: fit the wide 16:9 cinema arc tightly (anisotropic bounds instead of 2.40 sphere)
+        // and align the timeline rail cleanly at 37% viewport height directly above the LIVE VIDEO bar
+        const directBoxW = Math.min(Math.max(160, safeW - 32), 580);
+        const directSafeHalfW = directBoxW / safeW;
+        const targetRailY = safeH * 0.37;
+        const availH = Math.max(116, targetRailY - 64);
+        const distW = 2.02 / (tanHalfDir * directSafeHalfW * Math.max(aspect, 0.35));
+        const distH = (1.62 * safeH) / (2 * tanHalfDir * availH);
+        const directDist = Math.max(distW, distH);
+
+        const pxPerWorld = (safeH * 0.5) / (directDist * tanHalfDir);
+        const railBotPx = 0.88 * pxPerWorld;
+        const topPx = 0.71 * pxPerWorld;
+        const directCyPx = Math.max(64 + topPx, targetRailY - railBotPx);
+        const directNdcY = 1 - (directCyPx / safeH) * 2;
+
+        finalDist = lerp(finalDist, directDist, directW);
+        ndcCenterY = lerp(ndcCenterY, directNdcY, directW);
+      }
+    }
 
     // Clamped pointer + gyro parallax (<= +-3.5 deg), zero under reduced-motion
     const rawInX = f.reduced ? 0 : clamp(f.pointerX * 0.7 + f.gyroX * 0.65, -1, 1);
