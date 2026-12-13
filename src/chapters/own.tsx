@@ -129,7 +129,7 @@ export const Own: React.FC = () => {
         setCopied(true);
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
-      }).catch(() => {});
+      }).catch(() => { });
     }
   };
 
@@ -152,7 +152,7 @@ export const Own: React.FC = () => {
       <div className="chapter-body">
         <div className="chapter-copy-block" data-ui>
           <h2 id="heading-own" tabIndex={-1} className="chapter-title">
-            CREATE AT YOUR OWN CONDITIONS.
+            SET YOUR OWN RULES.
           </h2>
           <p className="chapter-copy">
             Set your stream rate and remix allocation. Keep 80% of every stream and license, or build on our open APIs.
@@ -379,7 +379,7 @@ export const Own: React.FC = () => {
 
           <div className="own-actions">
             <a
-              href={BRANDING.appUrl}
+              href={`${BRANDING.appUrl}/market`}
               className="action-primary"
               onPointerDown={() => {
                 playTick('tap');
@@ -387,7 +387,7 @@ export const Own: React.FC = () => {
                 emitSparks(0, 0, 0, 0x00ff41, 18, 1.0);
               }}
             >
-              Launch studio <span aria-hidden="true">↗</span>
+              STREAM <span aria-hidden="true">↗</span>
             </a>
           </div>
         </div>
