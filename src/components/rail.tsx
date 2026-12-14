@@ -2,12 +2,12 @@ import React from 'react';
 import type { Chapter } from '../lib/audio';
 
 export const CHAPTER_META: readonly { id: Chapter; label: string; title: string }[] = [
-  { id: 'signal', label: 'SIGNAL', title: 'Raw chunks. Your own sound' },
-  { id: 'create', label: 'CREATE', title: 'From a raw spark to an editable song' },
-  { id: 'stems', label: 'STEMS', title: 'Split any track into isolated stems' },
-  { id: 'studio', label: 'STUDIO', title: 'Rework bar nine. Keep the rest' },
-  { id: 'direct', label: 'DIRECT', title: 'Direct the music video on the same beat' },
-  { id: 'own', label: 'OWN', title: 'Create at your own conditions' },
+  { id: 'signal', label: 'SIGNAL', title: 'CREATE AT YOUR OWN CONDITIONS' },
+  { id: 'create', label: 'CREATE', title: 'A SONG THAT TRULY REPRESENTS YOU' },
+  { id: 'stems', label: 'STEMS', title: 'GRANULAR CONTROL. PHYSICAL SEPARATION' },
+  { id: 'studio', label: 'STUDIO', title: 'LIMITLESS VARIATIONS. TACTILE FEEL' },
+  { id: 'direct', label: 'DIRECT', title: 'A VIDEO PRODUCTION CREW FOR YOUR SONG' },
+  { id: 'own', label: 'OWN', title: 'SET YOUR OWN RULES' },
 ] as const;
 
 interface Props {

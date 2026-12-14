@@ -108,7 +108,7 @@ export const Header: React.FC<Props> = ({ onJump }) => {
         <a href={BRANDING.blogUrl} onClick={() => setOpen(false)}>Blog</a>
         <a href={BRANDING.githubUrl} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>GitHub</a>
         <a href={BRANDING.appUrl} className="nav-studio" onClick={() => setOpen(false)}>
-          Studio <span aria-hidden="true">↗</span>
+          CREATE <span aria-hidden="true">↗</span>
         </a>
       </nav>
 
